@@ -139,7 +139,11 @@ A non-null field in a generated model can be missing until its patch arrives. Ke
 decode it only after assembling complete data. The client does not merge patches automatically.
 The generator combines overlapping fields from deferred fragments in the complete result type.
 Avoid mixing deferred fragments and fragments with `@skip` or `@include` in the same operation.
-The generator rejects these combinations and repeated conditional fields it cannot merge safely. Use `@defer(if: ...)` when a condition controls delivery timing.
+The generator rejects these combinations and repeated conditional fields it cannot merge safely.
+Use `@defer(if: ...)` when a condition controls delivery timing.
+If you select the same object twice and only one selection makes a field conditional, give that field
+a distinct response name, such as `optionalName: name @include(if: $show)`. This keeps the generated
+types separate when the field can be absent.
 For a union, write fragments on its concrete types. For an interface, select a nested object either
 on the interface or on its implementations. Avoid splitting that object across the two levels.
 Follow each `path` from the root, using response names and zero-based list indexes. Merge the patch's fields at that location.
@@ -186,6 +190,8 @@ withTimeout(30_000) {
 
 - Inspect both initial and patch-level `errors`. A non-null violation can yield a patch with `data: null`.
   Preserve the error path. Never treat a missing closing boundary or a failed publisher as a successful completion.
+- The Ktor client's incremental API throws `ResponseException` for a non-2xx status. Check `response.status`
+  on the exception. The client skips the error body to avoid buffering it.
 - Cancel collection to stop the subscription and request-scoped Kotlin work. Cancellation is cooperative.
   Already running external futures may continue. The adapters flush each part individually.
 - Ktor suppresses its compression plugin for multipart responses so the first part can be flushed.
