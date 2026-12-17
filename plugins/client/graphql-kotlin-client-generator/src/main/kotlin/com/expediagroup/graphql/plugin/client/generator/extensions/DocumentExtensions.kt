@@ -33,7 +33,7 @@ internal fun Document.findFragmentDefinition(context: GraphQLClientGeneratorCont
         .find { it.name == targetFragment && context.graphQLSchema.getType(checkNotNull(checkNotNull(it.typeCondition).name)).isPresent }
         ?: throw InvalidFragmentException(context.operationName, targetFragment, targetType)
 
-internal fun DirectivesContainer<*>.isConditional(): Boolean =
+private fun DirectivesContainer<*>.isConditional(): Boolean =
     hasDirective(Directives.SkipDirective.name) || hasDirective(Directives.IncludeDirective.name)
 
 /**

@@ -22,7 +22,6 @@ import com.expediagroup.graphql.plugin.client.generator.ScalarConverterInfo
 import com.expediagroup.graphql.plugin.client.generator.exceptions.UnknownGraphQLTypeException
 import com.expediagroup.graphql.plugin.client.generator.extensions.expandDeferredFragments
 import com.expediagroup.graphql.plugin.client.generator.extensions.findFragmentDefinition
-import com.expediagroup.graphql.plugin.client.generator.extensions.isConditional
 import com.squareup.kotlinpoet.AnnotationSpec
 import com.squareup.kotlinpoet.BOOLEAN
 import com.squareup.kotlinpoet.ClassName
@@ -273,8 +272,7 @@ private fun calculateSelectedFields(
         when (selection) {
             is Field -> {
                 val fieldName = selection.alias ?: checkNotNull(selection.name)
-                // A conditionally omitted field needs a nullable property even in a complete response.
-                result.add(path + fieldName + if (selection.isConditional()) "?" else "")
+                result.add(path + fieldName)
                 selection.selectionSet?.let {
                     result.addAll(calculateSelectedFields(context, targetType, it, "$path$fieldName."))
                 }
