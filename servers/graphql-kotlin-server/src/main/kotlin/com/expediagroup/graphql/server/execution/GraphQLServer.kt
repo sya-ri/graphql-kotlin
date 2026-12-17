@@ -16,6 +16,9 @@
 
 package com.expediagroup.graphql.server.execution
 
+import com.expediagroup.graphql.generator.ExperimentalDefer
+import com.expediagroup.graphql.server.types.GraphQLRequest
+import kotlinx.coroutines.flow.Flow
 import com.expediagroup.graphql.generator.extensions.get
 import com.expediagroup.graphql.generator.extensions.plus
 import com.expediagroup.graphql.server.types.GraphQLResponse
@@ -35,6 +38,15 @@ open class GraphQLServer<Request>(
     private val contextFactory: GraphQLContextFactory<Request>,
     private val requestHandler: GraphQLRequestHandler
 ) {
+    /**
+     * Parse a single request for experimental incremental delivery. Batch requests require the JSON route.
+     */
+    @ExperimentalDefer
+    open suspend fun executeIncrementally(request: Request): Flow<Map<String, Any?>>? {
+        val operation = requestParser.parseRequest(request) as? GraphQLRequest ?: return null
+        return requestHandler.executeIncrementally(operation, contextFactory.generateContext(request))
+    }
+
     /**
      * Default execution logic for handling a [Request] and returning a [GraphQLServerResponse].
      *

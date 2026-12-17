@@ -16,6 +16,19 @@
 
 package com.expediagroup.graphql.server.execution
 
+import com.expediagroup.graphql.generator.ExperimentalDefer
+import com.expediagroup.graphql.generator.extensions.get
+import graphql.incremental.IncrementalExecutionResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.reactive.asFlow
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import com.expediagroup.graphql.dataloader.KotlinDataLoaderRegistryFactory
 import com.expediagroup.graphql.dataloader.instrumentation.syncexhaustion.DataLoaderSyncExecutionExhaustedDataLoaderDispatcher
 import com.expediagroup.graphql.dataloader.instrumentation.syncexhaustion.GraphQLSyncExecutionExhaustedDataLoaderDispatcher
@@ -76,7 +89,7 @@ open class GraphQLRequestHandler(
         graphQLRequest: GraphQLServerRequest,
         graphQLContext: GraphQLContext = GraphQLContext.getDefault()
     ): GraphQLServerResponse {
-        // disable defer, pending http implementation
+        // A single GraphQLResponse cannot carry deferred payloads.
         graphQLContext.put(ExperimentalApi.ENABLE_INCREMENTAL_SUPPORT, false)
         return when (graphQLRequest) {
             is GraphQLRequest -> {
@@ -96,6 +109,42 @@ open class GraphQLRequestHandler(
                     executeConcurrently(graphQLRequest, context, dataLoaderRegistry)
                 }
             }
+        }
+    }
+
+    /**
+     * Execute one operation per collection. The first item is the initial result, followed by
+     * GraphQL Java's experimental incremental payloads in their wire representation.
+     */
+    @ExperimentalDefer
+    open fun executeIncrementally(
+        request: GraphQLRequest,
+        graphQLContext: GraphQLContext = GraphQLContext.getDefault()
+    ): Flow<Map<String, Any?>> = flow {
+        require(batchDataLoaderInstrumentationType == null) { "Incremental execution requires automatic DataLoader dispatch" }
+        val context = GraphQLContext.newContext().of(graphQLContext).build()
+        val job = SupervisorJob(currentCoroutineContext()[Job])
+        try {
+            val customContext = context.get<CoroutineContext>() ?: EmptyCoroutineContext
+            context.put(CoroutineScope::class, CoroutineScope(currentCoroutineContext() + customContext + job))
+            context.put(ExperimentalApi.ENABLE_INCREMENTAL_SUPPORT, true)
+            val registry = dataLoaderRegistryFactory?.generate(context)
+            val result = try {
+                graphQL.executeAsync(request.toExecutionInput(context, registry)).await()
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                emit(mapOf("errors" to listOf(exception.toGraphQLError().toSpecification())))
+                return@flow
+            }
+            emit(result.toSpecification())
+            if (result is IncrementalExecutionResult) {
+                result.incrementalItemPublisher.asFlow().buffer(0).collect { partial ->
+                    emit(partial.toSpecification())
+                }
+            }
+        } finally {
+            job.cancel()
         }
     }
 
