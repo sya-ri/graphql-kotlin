@@ -16,16 +16,13 @@
 
 package com.expediagroup.graphql.client.ktor
 
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
-import io.ktor.http.contentType
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.core.remaining
 import io.ktor.utils.io.readLineStrict
+import io.ktor.utils.io.readLineStrictTo
 import io.ktor.utils.io.readRemaining
 import io.ktor.utils.io.readUntil
-import io.ktor.utils.io.readLineStrictTo
 import io.ktor.utils.io.writer
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.FlowCollector
@@ -43,11 +40,23 @@ private const val MAX_PART_SIZE = 16L * 1024 * 1024
 /**
  * Accept either a complete JSON response or an explicitly versioned multipart response.
  */
-internal suspend fun FlowCollector<JsonObject>.readResponse(response: HttpResponse) {
-    val type = requireNotNull(response.contentType()) { "Missing response Content-Type" }
+internal suspend fun FlowCollector<JsonObject>.readIncrementalResponse(input: ByteReadChannel, type: ContentType?, contentLength: Long?) {
+    requireNotNull(type) { "Missing response Content-Type" }
     when {
-        type.match(ContentType.Application.Json) -> emit(Json.parseToJsonElement(response.bodyAsText()).jsonObject)
-        type.match(ContentType.MultiPart.Mixed) -> readDeferredParts(response.bodyAsChannel(), type)
+        type.match(ContentType.Application.Json) -> {
+            val body = input.readRemaining(MAX_PART_SIZE + 1)
+            input.closedCause?.let { throw it }
+            require(body.remaining <= MAX_PART_SIZE) { "JSON response exceeds $MAX_PART_SIZE bytes" }
+            contentLength?.let { length ->
+                if (length != body.remaining) throw EOFException("Incomplete JSON response")
+            }
+            val result = Json.parseToJsonElement(body.readString()).jsonObject
+            require("hasNext" !in result || result["hasNext"] == JsonPrimitive(false)) {
+                "A single JSON response cannot have pending results"
+            }
+            emit(result)
+        }
+        type.match(ContentType.MultiPart.Mixed) -> readDeferredParts(input, type)
         else -> error("Unexpected GraphQL content type: $type")
     }
 }
@@ -56,7 +65,7 @@ internal suspend fun FlowCollector<JsonObject>.readResponse(response: HttpRespon
  * Read through the delimiter of each JSON part before emitting it. Ktor's generic MIME parser
  * accepts EOF in place of a closing boundary, which can hide a truncated GraphQL response.
  */
-internal suspend fun FlowCollector<JsonObject>.readDeferredParts(input: ByteReadChannel, type: ContentType) {
+private suspend fun FlowCollector<JsonObject>.readDeferredParts(input: ByteReadChannel, type: ContentType) {
     require(type.parameter("incrementalSpec") == null && type.parameter("deferSpec") == "20220824") {
         "Unsupported incremental delivery version"
     }

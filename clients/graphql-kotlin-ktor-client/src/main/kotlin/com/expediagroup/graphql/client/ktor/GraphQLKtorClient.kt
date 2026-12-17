@@ -37,14 +37,28 @@ import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.content.TextContent
+import io.ktor.http.contentLength
+import io.ktor.http.contentType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonObject
 import java.io.Closeable
 import java.net.URL
+
+/**
+ * The response format for incremental delivery may change as the proposal evolves.
+ */
+@RequiresOptIn(
+    message = "Incremental delivery follows a draft specification and may change in a minor release.",
+    level = RequiresOptIn.Level.WARNING
+)
+@Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION)
+annotation class ExperimentalDeferClient
 
 /**
  * A lightweight typesafe GraphQL HTTP client using Ktor HTTP client engine.
@@ -57,9 +71,12 @@ open class GraphQLKtorClient(
 ) : GraphQLClient<HttpRequestBuilder>, Closeable {
 
     /**
-     * Stream experimental @defer payloads as JSON objects, preserving missing fields and explicit nulls.
-     * Each collection sends a full POST request. No partial object is decoded into a generated result type.
+     * Stream the initial result and subsequent `@defer` patches as JSON objects.
+     * Each collection sends a full POST request. The caller applies the patches before decoding a generated type.
+     * Each JSON response or part is limited to 16 MiB. A truncated response fails the flow
+     * even if earlier parts were delivered.
      */
+    @ExperimentalDeferClient
     fun executeIncrementally(
         request: GraphQLClientRequest<*>,
         requestCustomizer: HttpRequestBuilder.() -> Unit = {}
@@ -70,7 +87,7 @@ open class GraphQLKtorClient(
             header(HttpHeaders.Accept, "multipart/mixed; deferSpec=20220824, application/json")
             setBody(TextContent(serializer.serialize(request), ContentType.Application.Json))
         }.execute { response ->
-            readResponse(response)
+            readIncrementalResponse(response.bodyAsChannel(), response.contentType(), response.contentLength())
         }
     }
 

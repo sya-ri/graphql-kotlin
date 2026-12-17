@@ -47,6 +47,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.network.sockets.SocketTimeoutException
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
@@ -80,6 +81,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
+@OptIn(ExperimentalDeferClient::class)
 @Suppress("EXPERIMENTAL_API_USAGE")
 class GraphQLKtorClientTest {
 
@@ -114,6 +116,9 @@ class GraphQLKtorClientTest {
             stubDelivery("application/json", json)
             val single = flow.single()
             assertEquals(Json.parseToJsonElement(json), single)
+            stubDelivery("application/json", """{"data":{},"hasNext":true}""")
+            assertFailsWith<IllegalArgumentException> { flow.single() }
+
             stubDelivery(incrementalType, firstPart + "Content-Type: application/json\r\n\r\n$json\r\n")
             flow.first()
             assertFailsWith<IOException> { flow.toList() }
@@ -159,7 +164,7 @@ class GraphQLKtorClientTest {
     }
 
     @Test
-    fun `fail malformed parts instead of reporting successful completion`() = runBlocking {
+    fun `fail malformed parts instead of reporting successful completion`() = runBlocking<Unit> {
         val url = URL("${wireMockServer.baseUrl()}/graphql")
         GraphQLKtorClient(url, serializer = GraphQLClientJacksonSerializer()).use { client ->
             val results = client.executeIncrementally(HelloWorldQuery())
@@ -177,7 +182,7 @@ class GraphQLKtorClientTest {
                 "--abc\r\nContent-Type: text/plain\r\n\r\n{}$end"
             )) {
                 stubDelivery(incrementalType, content)
-                assertFailsWith<IllegalArgumentException> { results.toList() }
+                assertFailsWith<IllegalArgumentException>(content) { results.toList() }
             }
             stubDelivery(incrementalType, "--abc\r\n")
             assertFailsWith<EOFException> { results.toList() }
@@ -189,13 +194,33 @@ class GraphQLKtorClientTest {
             assertFailsWith<IllegalArgumentException> { results.toList() }
             stubDelivery("text/plain", "not JSON")
             assertFailsWith<IllegalStateException> { results.toList() }
-            for (suffix in listOf("--", "-- \t", "-- \t\r\n")) {
-                stubDelivery(incrementalType, "$header{}\r\n--abc$suffix")
-                assertEquals(1, results.toList().size)
-            }
-            stubDelivery(incrementalType, "$header{\r\n\"data\":{}\r\n}$end")
-            assertEquals(1, results.toList().size)
         }
+    }
+
+    @Test
+    fun `accept closing delimiters with optional padding or no trailing line break`() = runBlocking {
+        val url = URL("${wireMockServer.baseUrl()}/graphql")
+        GraphQLKtorClient(url).use { client ->
+            val results = client.executeIncrementally(HelloWorldQuery())
+            val header = "--abc\r\nContent-Type: application/json\r\n\r\n"
+            for (suffix in listOf("--", "-- \t", "-- \t\r\n")) {
+                stubDelivery(incrementalType, "$header{\r\n\"data\":{}\r\n}\r\n--abc$suffix")
+                assertEquals(Json.parseToJsonElement("""{"data":{}}"""), results.single())
+            }
+        }
+    }
+
+    @Test
+    fun `check the byte length of a JSON fallback before decoding it`() = runBlocking<Unit> {
+        val json = """{"data":{"helloWorld":"世界"}}""".toByteArray()
+        suspend fun read(bytes: ByteArray, length: Long?) = flow<JsonObject> {
+            readIncrementalResponse(ByteReadChannel(bytes), ContentType.Application.Json, length)
+        }.single()
+
+        assertEquals(Json.parseToJsonElement(json.decodeToString()), read(json, json.size.toLong()))
+        assertFailsWith<EOFException> { read(json, json.size + 1L) }
+        val oversized = json.copyOf(16 * 1024 * 1024 + 1).apply { fill(' '.code.toByte(), json.size) }
+        assertFailsWith<IllegalArgumentException> { read(oversized, null) }
     }
 
     @Test
@@ -211,7 +236,7 @@ class GraphQLKtorClientTest {
             }
             channel.flushAndClose()
         }
-        val parts = flow<JsonObject> { readDeferredParts(channel, ContentType.parse(incrementalType)) }
+        val parts = flow<JsonObject> { readIncrementalResponse(channel, ContentType.parse(incrementalType), null) }
         assertEquals(Json.parseToJsonElement(json), parts.toList().single())
     }
 
