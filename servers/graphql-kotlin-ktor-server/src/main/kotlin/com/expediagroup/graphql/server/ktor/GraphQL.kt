@@ -16,6 +16,15 @@
 
 package com.expediagroup.graphql.server.ktor
 
+import com.expediagroup.graphql.generator.ExperimentalDefer
+import com.expediagroup.graphql.server.execution.IncrementalDelivery
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.parseHeaderValue
+import io.ktor.server.response.respondBytesWriter
+import io.ktor.server.response.header
+import io.ktor.utils.io.writeStringUtf8
+import tools.jackson.databind.json.JsonMapper
 import com.apollographql.federation.graphqljava.tracing.FederatedTracingInstrumentation
 import com.expediagroup.graphql.apq.provider.AutomaticPersistedQueriesProvider
 import com.expediagroup.graphql.dataloader.instrumentation.syncexhaustion.GraphQLSyncExecutionExhaustedDataLoaderDispatcher
@@ -69,7 +78,18 @@ import graphql.GraphQL as GraphQLEngine
  *
  * @param config GraphQL configuration
  */
+@OptIn(ExperimentalDefer::class)
 class GraphQL(config: GraphQLConfiguration) {
+
+    internal val deferEnabled = config.server.deferEnabled
+
+    init {
+        require(!deferEnabled || (!config.engine.batching.enabled && !config.schema.federation.enabled)) {
+            "Experimental @defer requires a non-federated schema and automatic DataLoader dispatch"
+        }
+    }
+
+    internal val incrementalJacksonConfiguration = config.server.jacksonConfiguration
 
     private val supportedPackages: List<String> = config.schema.packages ?: throw IllegalStateException("Missing required configuration - packages property is required")
     private val typeHierarchy: Map<KClass<*>, List<KClass<*>>>? = config.schema.typeHierarchy
@@ -103,6 +123,7 @@ class GraphQL(config: GraphQLConfiguration) {
             introspectionEnabled = config.engine.introspection.enabled,
             typeResolver = typeHierarchy?.let { SimpleTypeResolver(it) } ?: ClasspathTypeResolver(ClassScanner(supportedPackages))
         )
+        schemaConfig.deferEnabled = deferEnabled
         val generator = SchemaGenerator(schemaConfig)
         generator.use { gen ->
             gen.generateSchema(
@@ -188,7 +209,27 @@ internal fun List<Any>.toTopLevelObjects(): List<TopLevelObject> = this.map {
     TopLevelObject(it)
 }
 
-internal suspend inline fun KtorGraphQLServer.executeRequest(call: ApplicationCall) =
-    execute(call.request)?.let {
-        call.respond(it)
-    } ?: call.respond(HttpStatusCode.BadRequest)
+@OptIn(ExperimentalDefer::class)
+internal suspend fun GraphQL.executeRequest(call: ApplicationCall, mapper: () -> JsonMapper) {
+    if (deferEnabled) {
+        call.response.header(HttpHeaders.Vary, HttpHeaders.Accept)
+        val ranges = call.request.headers.getAll(HttpHeaders.Accept).orEmpty()
+            .flatMap { parseHeaderValue(it) }
+            .map { range -> range.value to range.params.associate { it.name to it.value } }
+        when (IncrementalDelivery.negotiate(ranges)) {
+            IncrementalDelivery.NOT_ACCEPTABLE -> return call.respond(HttpStatusCode.NotAcceptable)
+            IncrementalDelivery.MULTIPART -> {
+                val results = server.executeIncrementally(call.request) ?: return call.respond(HttpStatusCode.BadRequest)
+                val parts = IncrementalDelivery.multipart(results, mapper()::writeValueAsString)
+                return call.respondBytesWriter(ContentType.parse(IncrementalDelivery.CONTENT_TYPE)) {
+                    parts.collect { part ->
+                        writeStringUtf8(part)
+                        flush()
+                    }
+                }
+            }
+            IncrementalDelivery.JSON -> Unit
+        }
+    }
+    server.execute(call.request)?.let { call.respond(it) } ?: call.respond(HttpStatusCode.BadRequest)
+}

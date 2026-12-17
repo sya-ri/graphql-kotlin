@@ -16,6 +16,7 @@
 
 package com.expediagroup.graphql.server.ktor
 
+import io.ktor.server.http.HttpRequestLifecycle
 import com.expediagroup.graphql.generator.extensions.print
 import com.expediagroup.graphql.server.execution.subscription.GRAPHQL_WS_PROTOCOL
 import io.ktor.http.ContentType
@@ -32,6 +33,7 @@ import io.ktor.server.websocket.application
 import io.ktor.server.websocket.webSocket
 import kotlinx.coroutines.flow.collect
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.jacksonMapperBuilder
 
 /**
  * Configures GraphQL GET route.
@@ -52,8 +54,12 @@ import tools.jackson.databind.json.JsonMapper
  */
 fun Route.graphQLGetRoute(endpoint: String = "graphql", streamingResponse: Boolean = true, jacksonConfiguration: JsonMapper.Builder.() -> Unit = {}): Route {
     val graphQLPlugin = this.application.plugin(GraphQL)
+    val mapper by lazy { jacksonMapperBuilder().apply(graphQLPlugin.incrementalJacksonConfiguration).apply(jacksonConfiguration).build() }
     val route = get(endpoint) {
-        graphQLPlugin.server.executeRequest(call)
+        graphQLPlugin.executeRequest(call) { mapper }
+    }
+    if (graphQLPlugin.deferEnabled) {
+        route.install(HttpRequestLifecycle) { cancelCallOnClose = true }
     }
     if (this.application.pluginOrNull(ContentNegotiation) == null) {
         route.install(ContentNegotiation) {
@@ -85,8 +91,12 @@ fun Route.graphQLGetRoute(endpoint: String = "graphql", streamingResponse: Boole
  */
 fun Route.graphQLPostRoute(endpoint: String = "graphql", streamingResponse: Boolean = true, jacksonConfiguration: JsonMapper.Builder.() -> Unit = {}): Route {
     val graphQLPlugin = this.application.plugin(GraphQL)
+    val mapper by lazy { jacksonMapperBuilder().apply(graphQLPlugin.incrementalJacksonConfiguration).apply(jacksonConfiguration).build() }
     val route = post(endpoint) {
-        graphQLPlugin.server.executeRequest(call)
+        graphQLPlugin.executeRequest(call) { mapper }
+    }
+    if (graphQLPlugin.deferEnabled) {
+        route.install(HttpRequestLifecycle) { cancelCallOnClose = true }
     }
     if (this.application.pluginOrNull(ContentNegotiation) == null) {
         route.install(ContentNegotiation) {

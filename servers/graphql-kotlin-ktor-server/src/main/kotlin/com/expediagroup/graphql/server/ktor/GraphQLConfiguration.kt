@@ -16,6 +16,7 @@
 
 package com.expediagroup.graphql.server.ktor
 
+import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.apq.cache.AutomaticPersistedQueriesCache
 import com.expediagroup.graphql.apq.cache.DefaultAutomaticPersistedQueriesCache
 import com.expediagroup.graphql.dataloader.KotlinDataLoaderRegistryFactory
@@ -261,6 +262,10 @@ class GraphQLConfiguration(config: ApplicationConfig) {
 
     /** Configuration for configuring GraphQL server */
     class ServerConfiguration(config: ApplicationConfig) {
+        /** Enable experimental @defer responses for clients that negotiate multipart delivery. */
+        @ExperimentalDefer
+        var deferEnabled: Boolean = config.tryGetString("graphql.server.defer.enabled").toBoolean()
+
         // TODO support custom servers/request handlers
         /** Custom GraphQL context factory */
         var contextFactory: KtorGraphQLContextFactory = DefaultKtorGraphQLContextFactory()
