@@ -16,24 +16,6 @@
 
 package com.expediagroup.graphql.client.ktor
 
-import java.io.IOException
-import io.ktor.utils.io.ByteChannel
-import io.ktor.utils.io.writeFully
-import io.ktor.http.ContentType
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
-import kotlinx.coroutines.yield
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.flow.first
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.JsonNull
-import java.io.EOFException
 import com.expediagroup.graphql.client.jackson.GraphQLClientJacksonSerializer
 import com.expediagroup.graphql.client.jackson.types.JacksonGraphQLError
 import com.expediagroup.graphql.client.jackson.types.JacksonGraphQLResponse
@@ -52,6 +34,7 @@ import com.github.tomakehurst.wiremock.client.WireMock
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration
 import com.github.tomakehurst.wiremock.matching.EqualToJsonPattern
 import com.github.tomakehurst.wiremock.matching.EqualToPattern
+import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.ServerResponseException
@@ -61,16 +44,33 @@ import io.ktor.client.plugins.logging.Logger
 import io.ktor.client.plugins.logging.Logging
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.network.sockets.SocketTimeoutException
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import tools.jackson.module.kotlin.jacksonObjectMapper
+import java.io.EOFException
+import java.io.IOException
+import java.net.InetSocketAddress
 import java.net.URL
 import java.util.concurrent.TimeUnit
 import kotlin.reflect.KClass
@@ -174,7 +174,10 @@ class GraphQLKtorClientTest {
             val end = "\r\n--abc--\r\n"
             for (content in listOf(
                 "--other\r\n",
+                "$header{}\r\n--abc",
+                "$header{}\r\n--abc-",
                 "$header{}\r\n--abc-suffix\r\n",
+                "$header{}\r\n--abc--invalid\r\n",
                 "$header{\"hasNext\":true}$end",
                 "$header{\"hasNext\":false}\r\n--abc\r\n",
                 firstPart + "Content-Type: application/json\r\n\r\n{\"data\":{}}$end",
@@ -193,6 +196,10 @@ class GraphQLKtorClientTest {
             assertFailsWith<IllegalArgumentException> { runBlocking { results.toList() } }
             stubDelivery("text/plain", "not JSON")
             assertFailsWith<IllegalStateException> { runBlocking { results.toList() } }
+            for (suffix in listOf("--", "-- \t", "-- \t\r\n")) {
+                stubDelivery(incrementalType, "$header{}\r\n--abc$suffix")
+                assertEquals(1, runBlocking { results.toList() }.size)
+            }
             stubDelivery(incrementalType, "$header{\r\n\"data\":{}\r\n}$end")
             assertEquals(1, runBlocking { results.toList() }.size)
         }

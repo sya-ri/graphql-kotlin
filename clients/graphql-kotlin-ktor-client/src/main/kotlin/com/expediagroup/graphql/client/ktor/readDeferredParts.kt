@@ -16,20 +16,21 @@
 
 package com.expediagroup.graphql.client.ktor
 
-import io.ktor.utils.io.writer
-import io.ktor.utils.io.readRemaining
-import io.ktor.utils.io.readUntil
-import kotlinx.coroutines.coroutineScope
-import kotlinx.io.bytestring.ByteString
-import kotlinx.io.readString
-import io.ktor.http.contentType
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
-import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readLineStrict
+import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.readUntil
+import io.ktor.utils.io.readLineStrictTo
+import io.ktor.utils.io.writer
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.readString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -55,31 +56,26 @@ internal suspend fun FlowCollector<JsonObject>.readResponse(response: HttpRespon
  * Read through the delimiter of each JSON part before emitting it. Ktor's generic MIME parser
  * accepts EOF in place of a closing boundary, which can hide a truncated GraphQL response.
  */
-internal suspend fun FlowCollector<JsonObject>.readDeferredParts(channel: ByteReadChannel, type: ContentType) {
+internal suspend fun FlowCollector<JsonObject>.readDeferredParts(input: ByteReadChannel, type: ContentType) {
     require(type.parameter("incrementalSpec") == null && type.parameter("deferSpec") == "20220824") {
         "Unsupported incremental delivery version"
     }
     val boundary = requireNotNull(type.parameter("boundary")) { "Missing multipart boundary" }
     require(boundary.isNotBlank() && boundary.length <= 70) { "Invalid multipart boundary" }
     val delimiter = "--$boundary"
-    val first = channel.readLineStrict(MAX_HEADER_SIZE)
-    require((if (first == "") channel.readLineStrict(MAX_HEADER_SIZE) else first) == delimiter) { "Invalid opening boundary" }
+    val first = input.readLineStrict(MAX_HEADER_SIZE)
+    val opening = if (first == "") input.readLineStrict(MAX_HEADER_SIZE) else first
+    require(opening?.trimEnd(' ', '\t') == delimiter) { "Invalid opening boundary" }
 
     val separator = ByteString("\r\n$delimiter".toByteArray())
     var initial = true
     do {
-        channel.readPartHeaders()
+        input.readPartHeaders()
         // A UTF-8 code point may span multiple network reads. Decode only after finding the boundary.
-        val input = channel
         val body = coroutineScope {
-            writer {
-                input.readUntil(separator, this.channel, MAX_PART_SIZE)
-                this.channel.flushAndClose()
-            }.channel.readRemaining()
+            writer { input.readUntil(separator, channel, MAX_PART_SIZE) }.channel.readRemaining()
         }
-        val suffix = channel.readLineStrict(MAX_HEADER_SIZE)
-        require(suffix == "" || suffix == "--") { "Invalid multipart delimiter" }
-        val more = suffix == ""
+        val more = input.hasNextPart()
         val result = Json.parseToJsonElement(body.readString()).jsonObject
         require(result["hasNext"] == JsonPrimitive(more) || (initial && !more && "hasNext" !in result && "incremental" !in result)) {
             "Inconsistent hasNext and multipart boundary"
@@ -101,4 +97,18 @@ private suspend fun ByteReadChannel.readPartHeaders() {
         }
     }
     require(json) { "Expected an application/json part" }
+}
+
+private suspend fun ByteReadChannel.hasNextPart(): Boolean {
+    val line = StringBuilder()
+    val terminated = try {
+        readLineStrictTo(line, MAX_HEADER_SIZE) >= 0
+    } catch (e: EOFException) {
+        // RFC 2046 section 5.1.1 permits EOF after the closing delimiter and optional padding.
+        if (closedCause != null) throw e
+        false
+    }
+    val suffix = line.trimEnd(' ', '\t').toString()
+    require(suffix == "--" || (terminated && suffix.isEmpty())) { "Invalid multipart delimiter" }
+    return suffix.isEmpty()
 }
