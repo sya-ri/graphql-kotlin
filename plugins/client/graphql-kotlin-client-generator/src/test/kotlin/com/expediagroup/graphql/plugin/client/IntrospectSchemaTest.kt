@@ -124,7 +124,7 @@ class IntrospectSchemaTest {
         )
 
         runBlocking {
-            val sdl = introspectSchema("${wireMockServer.baseUrl()}/graphql")
+            val sdl = introspectSchema("${wireMockServer.baseUrl()}/graphql", httpHeaders = mapOf("Accept" to "application/json"))
             println(sdl)
             assertEquals(expectedSchema, sdl.trim())
         }

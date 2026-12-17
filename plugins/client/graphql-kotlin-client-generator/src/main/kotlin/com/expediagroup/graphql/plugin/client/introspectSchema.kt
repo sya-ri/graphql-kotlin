@@ -171,11 +171,11 @@ fun introspectSchema(
         }
 
         @Suppress("UNCHECKED_CAST")
-        val data = introspectionResult["data"] as? Map<String, Any?>
+        val data = introspectionResult.getValue("data") as Map<String, Any?>
         val graphQLDocument = IntrospectionResultToSchema().createSchemaDefinition(data)
         // The printer restores built-in directives even if the endpoint omitted them.
-        val directives = (data?.get("__schema") as? Map<*, *>)?.get("directives") as? List<*>
-        val supportsDefer = directives.orEmpty().any { (it as? Map<*, *>)?.get("name") == Directives.DeferDirective.name }
+        val directives = (data.getValue("__schema") as Map<*, *>)["directives"] as? List<*>
+        val supportsDefer = directives.orEmpty().any { (it as Map<*, *>)["name"] == Directives.DeferDirective.name }
         val options = SchemaPrinter.Options.defaultOptions()
             .includeScalarTypes(true)
             .includeSchemaDefinition(true)
