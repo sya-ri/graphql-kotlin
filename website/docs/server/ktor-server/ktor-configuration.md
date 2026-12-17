@@ -61,6 +61,9 @@ graphql {
             enabled = true
         }
     }
+    server {
+        defer.enabled = false
+    }
 }
 ```
 
@@ -128,13 +131,15 @@ engine {
 
 ## Server Configuration
 
-This section configures your GraphQL HTTP server.
+This section configures your GraphQL HTTP server. See [incremental delivery with `@defer`](../defer.md)
+for the experimental opt-in and supported media types.
 
 All configuration options, with their default values are provided below.
 
 ```kotlin
 server {
     contextFactory = DefaultKtorGraphQLContextFactory()
+    deferEnabled = false
     jacksonConfiguration = { }
     requestParser = KtorGraphQLRequestParser(jacksonMapperBuilder().apply(jacksonConfiguration).build())
 }
