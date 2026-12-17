@@ -52,6 +52,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -89,14 +90,6 @@ class GraphQLKtorClientTest {
     private val firstPart = "--abc\r\nContent-Type: application/json\r\n\r\n" +
         """{"data":{"nullable":null},"hasNext":true}""" + "\r\n--abc\r\n"
 
-    private fun stubDelivery(type: String, content: String) {
-        WireMock.stubFor(
-            WireMock.post("/graphql")
-                .withHeader("Accept", WireMock.containing("deferSpec=20220824"))
-                .willReturn(WireMock.aResponse().withHeader("Content-Type", type).withBody(content))
-        )
-    }
-
     @Test
     fun `incremental results distinguish missing non-null fields from nulls`() = runBlocking {
         val last = """{"incremental":[{"path":[],"label":"name","data":{"helloWorld":"世界"}}],"hasNext":false}"""
@@ -114,19 +107,19 @@ class GraphQLKtorClientTest {
     }
 
     @Test
-    fun `incremental request accepts JSON and rejects truncated or unsupported responses`() {
+    fun `incremental request accepts JSON and rejects truncated or unsupported responses`() = runBlocking {
         GraphQLKtorClient(URL("${wireMockServer.baseUrl()}/graphql"), serializer = GraphQLClientJacksonSerializer()).use { client ->
             val flow = client.executeIncrementally(HelloWorldQuery())
             val json = """{"data":{"helloWorld":"hello"}}"""
             stubDelivery("application/json", json)
-            val single = runBlocking { flow.onEach { yield() }.toList().single() }
+            val single = flow.single()
             assertEquals(Json.parseToJsonElement(json), single)
             stubDelivery(incrementalType, firstPart + "Content-Type: application/json\r\n\r\n$json\r\n")
-            runBlocking { flow.first() }
-            assertFailsWith<IOException> { runBlocking { flow.toList() } }
+            flow.first()
+            assertFailsWith<IOException> { flow.toList() }
             for (type in listOf("multipart/mixed; incrementalSpec=v0.2", "multipart/mixed; deferSpec=20220824")) {
                 stubDelivery(type, firstPart)
-                assertFailsWith<IllegalArgumentException> { runBlocking { flow.toList() } }
+                assertFailsWith<IllegalArgumentException> { flow.toList() }
             }
         }
     }
@@ -166,7 +159,7 @@ class GraphQLKtorClientTest {
     }
 
     @Test
-    fun `fail malformed parts instead of reporting successful completion`() {
+    fun `fail malformed parts instead of reporting successful completion`() = runBlocking {
         val url = URL("${wireMockServer.baseUrl()}/graphql")
         GraphQLKtorClient(url, serializer = GraphQLClientJacksonSerializer()).use { client ->
             val results = client.executeIncrementally(HelloWorldQuery())
@@ -184,24 +177,24 @@ class GraphQLKtorClientTest {
                 "--abc\r\nContent-Type: text/plain\r\n\r\n{}$end"
             )) {
                 stubDelivery(incrementalType, content)
-                assertFailsWith<IllegalArgumentException> { runBlocking { results.toList() } }
+                assertFailsWith<IllegalArgumentException> { results.toList() }
             }
             stubDelivery(incrementalType, "--abc\r\n")
-            assertFailsWith<EOFException> { runBlocking { results.toList() } }
+            assertFailsWith<EOFException> { results.toList() }
             WireMock.stubFor(WireMock.post("/graphql").willReturn(WireMock.aResponse().withBody("{}")))
-            assertFailsWith<IllegalArgumentException> { runBlocking { results.toList() } }
+            assertFailsWith<IllegalArgumentException> { results.toList() }
             stubDelivery(incrementalType.replace("abc", "\" \""), header)
-            assertFailsWith<IllegalArgumentException> { runBlocking { results.toList() } }
+            assertFailsWith<IllegalArgumentException> { results.toList() }
             stubDelivery(incrementalType.replace("abc", "a".repeat(71)), header)
-            assertFailsWith<IllegalArgumentException> { runBlocking { results.toList() } }
+            assertFailsWith<IllegalArgumentException> { results.toList() }
             stubDelivery("text/plain", "not JSON")
-            assertFailsWith<IllegalStateException> { runBlocking { results.toList() } }
+            assertFailsWith<IllegalStateException> { results.toList() }
             for (suffix in listOf("--", "-- \t", "-- \t\r\n")) {
                 stubDelivery(incrementalType, "$header{}\r\n--abc$suffix")
-                assertEquals(1, runBlocking { results.toList() }.size)
+                assertEquals(1, results.toList().size)
             }
             stubDelivery(incrementalType, "$header{\r\n\"data\":{}\r\n}$end")
-            assertEquals(1, runBlocking { results.toList() }.size)
+            assertEquals(1, results.toList().size)
         }
     }
 
@@ -695,6 +688,14 @@ class GraphQLKtorClientTest {
                 client.execute(HelloWorldQuery())
             }
         }
+    }
+
+    private fun stubDelivery(type: String, content: String) {
+        WireMock.stubFor(
+            WireMock.post("/graphql")
+                .withHeader("Accept", WireMock.containing("deferSpec=20220824"))
+                .willReturn(WireMock.aResponse().withHeader("Content-Type", type).withBody(content))
+        )
     }
 
     private fun stubResponse(response: String, delayMillis: Int): MappingBuilder =

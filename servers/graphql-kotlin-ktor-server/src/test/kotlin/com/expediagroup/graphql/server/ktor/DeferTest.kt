@@ -27,6 +27,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.net.HttpURLConnection
 import java.net.URI
@@ -53,7 +54,10 @@ class DeferTest {
             }
         }.start(wait = false)
         try {
-            verifyDelivery(server.engine.resolvedConnectors().single().port)
+            val port = server.engine.resolvedConnectors().single().port
+            verifyDelivery(port)
+            verifyNegotiation(port)
+            verifyCancellation(port)
         } finally {
             query.gate.cancel()
             server.stop(0, 1000)
@@ -84,6 +88,8 @@ class DeferTest {
         }
     }
 
+    private val mapper = jacksonObjectMapper()
+
     private fun request(port: Int, accept: String, field: String = "slow"): HttpURLConnection {
         val connection = URI("http://127.0.0.1:$port/graphql").toURL().openConnection() as HttpURLConnection
         connection.readTimeout = 10000
@@ -102,11 +108,15 @@ class DeferTest {
         assertTrue(connection.contentType.startsWith("multipart/mixed"))
         assertTrue(connection.contentType.contains("boundary=graphql"))
         connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+            fun readPart(): JsonNode {
+                assertEquals("Content-Type: application/json; charset=utf-8", reader.readLine())
+                assertEquals("", reader.readLine())
+                return mapper.readTree(reader.readLine())
+            }
+
             assertEquals("", reader.readLine())
             assertEquals("--graphql", reader.readLine())
-            assertEquals("Content-Type: application/json; charset=utf-8", reader.readLine())
-            assertEquals("", reader.readLine())
-            val initial = jacksonObjectMapper().readTree(reader.readLine())
+            val initial = readPart()
             assertEquals("東京", initial.at("/data/fast").asString())
             assertFalse(initial["data"].has("slow"))
             assertTrue(initial["hasNext"].asBoolean())
@@ -114,14 +124,15 @@ class DeferTest {
             withTimeout(10000) { query.started.await() }
             assertFalse(query.gate.isCompleted)
             query.gate.complete("完了")
-            assertEquals("Content-Type: application/json; charset=utf-8", reader.readLine())
-            assertEquals("", reader.readLine())
-            val last = jacksonObjectMapper().readTree(reader.readLine())
+            val last = readPart()
             assertEquals("完了", last.at("/incremental/0/data/slow").asString())
             assertFalse(last["hasNext"].asBoolean())
             assertEquals("--graphql--", reader.readLine())
             assertNull(reader.readLine())
         }
+    }
+
+    private fun verifyNegotiation(port: Int) {
         val get = URI("http://127.0.0.1:$port/graphql?query=%7Bfast%7D").toURL().openConnection() as HttpURLConnection
         get.readTimeout = 10000
         get.setRequestProperty("Accept", "multipart/mixed; deferSpec=20220824")
@@ -132,14 +143,17 @@ class DeferTest {
             assertTrue(body.endsWith("--graphql--\r\n"))
         }
 
-        val fallback = request(port, "multipart/mixed; incrementalSpec=v0.2, application/json")
+        val fallback = request(port, "multipart/mixed; incrementalSpec=v0.2, application/json", "other: fast")
         assertTrue(fallback.contentType.startsWith("application/json"))
-        fallback.inputStream.use { assertEquals("完了", jacksonObjectMapper().readTree(it).at("/data/slow").asString()) }
-        assertEquals(406, request(port, "multipart/mixed; incrementalSpec=v0.2").responseCode)
+        fallback.inputStream.use { assertEquals("東京", mapper.readTree(it).at("/data/other").asString()) }
+        assertEquals(406, request(port, "multipart/mixed; incrementalSpec=v0.2", "other: fast").responseCode)
+    }
 
+    private suspend fun verifyCancellation(port: Int) {
         val cancelled = request(port, "multipart/mixed; deferSpec=20220824", "blocked")
         assertEquals(200, cancelled.responseCode)
         withTimeout(10000) { query.waiting.await() }
+        assertFalse(query.disconnected.isCompleted)
         cancelled.disconnect()
         withTimeout(10000) { query.disconnected.await() }
     }
