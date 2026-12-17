@@ -16,6 +16,11 @@
 
 package com.expediagroup.graphql.server.execution
 
+import com.expediagroup.graphql.generator.ExperimentalDefer
+import graphql.GraphQLContext
+import kotlinx.coroutines.flow.flowOf
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import com.expediagroup.graphql.generator.extensions.toGraphQLContext
 import com.expediagroup.graphql.server.types.GraphQLBatchRequest
 import com.expediagroup.graphql.server.types.GraphQLRequest
@@ -31,6 +36,26 @@ import org.junit.jupiter.api.Test
 class GraphQLServerTest {
 
     class MockHttpRequest
+
+    @OptIn(ExperimentalDefer::class)
+    @Test
+    fun `incremental delivery only generates context for a parsed single operation`() = runBlocking {
+        val request = MockHttpRequest()
+        val operation = GraphQLRequest("{ hello }")
+        val context = GraphQLContext.getDefault()
+        val parser = mockk<GraphQLRequestParser<MockHttpRequest>>()
+        val factory = mockk<GraphQLContextFactory<MockHttpRequest>>()
+        val handler = mockk<GraphQLRequestHandler>()
+        val results = flowOf(mapOf("data" to emptyMap<String, String>()))
+        coEvery { parser.parseRequest(request) } returnsMany listOf(null, GraphQLBatchRequest(operation), operation)
+        coEvery { factory.generateContext(request) } returns context
+        every { handler.executeIncrementally(operation, context) } returns results
+        val server = GraphQLServer(parser, factory, handler)
+        assertNull(server.executeIncrementally(request))
+        assertNull(server.executeIncrementally(request))
+        assertSame(results, server.executeIncrementally(request))
+        coVerify(exactly = 1) { factory.generateContext(request) }
+    }
 
     @Test
     fun `the request handler and parser are called`() {

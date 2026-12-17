@@ -228,8 +228,13 @@ internal suspend fun GraphQL.executeRequest(call: ApplicationCall, mapper: () ->
                     }
                 }
             }
-            IncrementalDelivery.JSON -> Unit
+            IncrementalDelivery.JSON, IncrementalDelivery.GRAPHQL_JSON -> Unit
         }
     }
-    server.execute(call.request)?.let { call.respond(it) } ?: call.respond(HttpStatusCode.BadRequest)
+    server.executeRequest(call)
 }
+
+internal suspend inline fun KtorGraphQLServer.executeRequest(call: ApplicationCall) =
+    execute(call.request)?.let {
+        call.respond(it)
+    } ?: call.respond(HttpStatusCode.BadRequest)

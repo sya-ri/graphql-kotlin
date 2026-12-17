@@ -44,6 +44,7 @@ import tools.jackson.module.kotlin.jacksonMapperBuilder
  * when the host application serves other JSON endpoints. In that case the provided
  * [streamingResponse] and [jacksonConfiguration] arguments are not applied; callers that need
  * custom Jackson settings should configure them on their application-level install.
+ * Experimental multipart parts use the GraphQL plugin's Jackson configuration followed by the route configuration.
  *
  * @param endpoint GraphQL server GET endpoint, defaults to 'graphql'
  * @param streamingResponse Enable streaming response body without keeping it fully in memory. If set to true (default)
@@ -81,6 +82,7 @@ fun Route.graphQLGetRoute(endpoint: String = "graphql", streamingResponse: Boole
  * returning JSON error responses). In that case the provided [streamingResponse] and
  * [jacksonConfiguration] arguments are not applied; callers that need custom Jackson settings
  * should configure them on their application-level install.
+ * Experimental multipart parts use the GraphQL plugin's Jackson configuration followed by the route configuration.
  *
  * @param endpoint GraphQL server POST endpoint, defaults to 'graphql'
  * @param streamingResponse Enable streaming response body without keeping it fully in memory. If set to true (default)

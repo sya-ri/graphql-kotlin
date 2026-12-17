@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.flow
 @ExperimentalDefer
 enum class IncrementalDelivery {
     JSON,
+    GRAPHQL_JSON,
     MULTIPART,
     NOT_ACCEPTABLE;
 
@@ -38,23 +39,23 @@ enum class IncrementalDelivery {
         /**
          * Use the framework's parsed Accept ranges. A wildcard never opts a client into streaming.
          */
-        fun negotiate(ranges: List<Pair<String, Map<String, String>>>): IncrementalDelivery {
+        fun negotiate(ranges: List<Pair<String, Map<String, String>>>, supportsGraphQLJson: Boolean = false): IncrementalDelivery {
             if (ranges.isEmpty()) return JSON
-            var multipart = 0.0
-            var json = 0.0
+            val qualities = mutableMapOf<String, Double>()
             for ((type, parameters) in ranges) {
                 val params = parameters.mapKeys { it.key.lowercase() }
+                val media = type.lowercase()
+                if (media == "multipart/mixed" && (params["deferspec"] != "20220824" || "incrementalspec" in params)) continue
                 val quality = params["q"]?.let { it.toDoubleOrNull() ?: 0.0 } ?: 1.0
-                if (quality !in 0.0..1.0) continue
-                when (type.lowercase()) {
-                    "multipart/mixed" -> if (params["deferspec"] == "20220824" && "incrementalspec" !in params) {
-                        multipart = maxOf(multipart, quality)
-                    }
-                    "application/json", "application/graphql-response+json", "application/*", "*/*" -> json = maxOf(json, quality)
-                }
+                if (quality in 0.0..1.0) qualities.merge(media, quality, ::maxOf)
             }
+            val wildcard = qualities["application/*"] ?: qualities["*/*"] ?: 0.0
+            val json = qualities["application/json"] ?: wildcard
+            val graphql = if (supportsGraphQLJson) qualities["application/graphql-response+json"] ?: wildcard else 0.0
+            val multipart = qualities["multipart/mixed"] ?: 0.0
             return when {
-                multipart > 0 && multipart >= json -> MULTIPART
+                multipart > 0 && multipart >= maxOf(json, graphql) -> MULTIPART
+                graphql > 0 && (graphql > json || (graphql == json && "application/graphql-response+json" in qualities)) -> GRAPHQL_JSON
                 json > 0 -> JSON
                 else -> NOT_ACCEPTABLE
             }

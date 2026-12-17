@@ -66,23 +66,23 @@ class GraphQLRoutesConfiguration(
 
         (isEndpointRequest and isNotWebSocketRequest).invoke route@{ serverRequest ->
             try {
-                if (deferEnabled) {
-                    val ranges = serverRequest.headers().accept().map { media ->
+                val accepted = serverRequest.headers().accept()
+                val acceptMediaType = if (deferEnabled) {
+                    val ranges = accepted.map { media ->
                         "${media.type}/${media.subtype}" to media.parameters.mapValues { it.value.removeSurrounding("\"") }
                     }
-                    when (IncrementalDelivery.negotiate(ranges)) {
+                    when (IncrementalDelivery.negotiate(ranges, supportsGraphQLJson = true)) {
                         IncrementalDelivery.MULTIPART -> return@route multipart(serverRequest)
                         IncrementalDelivery.NOT_ACCEPTABLE -> return@route status(HttpStatus.NOT_ACCEPTABLE).buildAndAwait()
-                        IncrementalDelivery.JSON -> Unit
+                        IncrementalDelivery.GRAPHQL_JSON -> MediaType.APPLICATION_GRAPHQL_RESPONSE
+                        IncrementalDelivery.JSON -> MediaType.APPLICATION_JSON
                     }
+                } else {
+                    accepted.find { it != MediaType.ALL && it.includes(MediaType.APPLICATION_GRAPHQL_RESPONSE) }
+                        ?.let { MediaType.APPLICATION_GRAPHQL_RESPONSE }
+                        ?: MediaType.APPLICATION_JSON
                 }
                 val graphQLResponse = graphQLServer.execute(serverRequest)
-                val acceptMediaType = serverRequest
-                    .headers()
-                    .accept()
-                    .find { it != MediaType.ALL && it.includes(MediaType.APPLICATION_GRAPHQL_RESPONSE) }
-                    ?.let { MediaType.APPLICATION_GRAPHQL_RESPONSE }
-                    ?: MediaType.APPLICATION_JSON
                 if (graphQLResponse != null) {
                     ok().apply { if (deferEnabled) varyBy(HttpHeaders.ACCEPT) }.contentType(acceptMediaType).bodyValueAndAwait(graphQLResponse)
                 } else {
@@ -96,10 +96,6 @@ class GraphQLRoutesConfiguration(
         }
     }
 
-    /**
-     * These headers are defined in the HTTP Protocol upgrade mechanism that identify a web socket request
-     * https://developer.mozilla.org/en-US/docs/Web/HTTP/Protocol_upgrade_mechanism
-     */
     @OptIn(ExperimentalDefer::class)
     private suspend fun multipart(request: ServerRequest): ServerResponse {
         val results = graphQLServer.executeIncrementally(request) ?: return ServerResponse.badRequest().buildAndAwait()
@@ -121,12 +117,17 @@ class GraphQLRoutesConfiguration(
                         DataBufferUtils.release(buffer)
                     }
                 }
-                response.writeAndFlushWith(parts.asFlux().map { part ->
+                val buffers = parts.asFlux().map { part ->
                     Mono.fromSupplier { factory.wrap(part.toByteArray()) }
-                })
+                }
+                response.writeAndFlushWith(buffers)
             }.awaitSingle()
     }
 
+    /**
+     * These headers are defined in the HTTP Protocol upgrade mechanism that identify a web socket request
+     * https://developer.mozilla.org/en-US/docs/Web/HTTP/Protocol_upgrade_mechanism
+     */
     private fun isWebSocketHeaders(headers: ServerRequest.Headers): Boolean {
         val isUpgrade = requestContainsHeader(headers, "Connection", "Upgrade")
         val isWebSocket = requestContainsHeader(headers, "Upgrade", "websocket")

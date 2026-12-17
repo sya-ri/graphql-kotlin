@@ -16,6 +16,8 @@
 
 package com.expediagroup.graphql.server.execution
 
+import graphql.ExecutionInput
+import graphql.execution.instrumentation.tracing.TracingInstrumentation
 import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.generator.extensions.get
 import graphql.incremental.IncrementalExecutionResult
@@ -67,18 +69,14 @@ open class GraphQLRequestHandler(
     private val dataLoaderRegistryFactory: KotlinDataLoaderRegistryFactory? = null
 ) {
 
-    private val batchDataLoaderInstrumentationType: Class<Instrumentation>? =
-        graphQL.instrumentation.let { instrumentation ->
-            when {
-                instrumentation is ChainedInstrumentation -> {
-                    instrumentation.instrumentations
-                        .firstOrNull(Instrumentation::isBatchDataLoaderInstrumentation)
-                        ?.javaClass
-                }
-                instrumentation.isBatchDataLoaderInstrumentation() -> instrumentation.javaClass
-                else -> null
-            }
-        }
+    private val instrumentations = graphQL.instrumentation.let { instrumentation ->
+        if (instrumentation is ChainedInstrumentation) instrumentation.instrumentations else listOf(instrumentation)
+    }
+
+    private fun Instrumentation.discardsIncrementalResults(): Boolean =
+        this is TracingInstrumentation || (this is ChainedInstrumentation && this.instrumentations.any { it.discardsIncrementalResults() })
+
+    private val batchDataLoaderInstrumentationType = instrumentations.firstOrNull(Instrumentation::isBatchDataLoaderInstrumentation)?.javaClass
 
     /**
      * Execute a GraphQL request in a non-blocking fashion.
@@ -115,6 +113,7 @@ open class GraphQLRequestHandler(
     /**
      * Execute one operation per collection. The first item is the initial result, followed by
      * GraphQL Java's experimental incremental payloads in their wire representation.
+     * This entry point does not call [executeRequest]. Apply any custom request policies to both paths.
      */
     @ExperimentalDefer
     open fun executeIncrementally(
@@ -122,15 +121,21 @@ open class GraphQLRequestHandler(
         graphQLContext: GraphQLContext = GraphQLContext.getDefault()
     ): Flow<Map<String, Any?>> = flow {
         require(batchDataLoaderInstrumentationType == null) { "Incremental execution requires automatic DataLoader dispatch" }
+        if (instrumentations.any { it.discardsIncrementalResults() }) {
+            emit(mapOf("errors" to listOf(mapOf("message" to "TracingInstrumentation discards incremental results"))))
+            return@flow
+        }
         val context = GraphQLContext.newContext().of(graphQLContext).build()
+        var input: ExecutionInput? = null
         val job = SupervisorJob(currentCoroutineContext()[Job])
         try {
             val customContext = context.get<CoroutineContext>() ?: EmptyCoroutineContext
             context.put(CoroutineScope::class, CoroutineScope(currentCoroutineContext() + customContext + job))
             context.put(ExperimentalApi.ENABLE_INCREMENTAL_SUPPORT, true)
             val registry = dataLoaderRegistryFactory?.generate(context)
+            input = request.toExecutionInput(context, registry)
             val result = try {
-                graphQL.executeAsync(request.toExecutionInput(context, registry)).await()
+                graphQL.executeAsync(input).await()
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
@@ -143,6 +148,9 @@ open class GraphQLRequestHandler(
                     emit(partial.toSpecification())
                 }
             }
+        } catch (failure: Throwable) {
+            input?.cancel()
+            throw failure
         } finally {
             job.cancel()
         }

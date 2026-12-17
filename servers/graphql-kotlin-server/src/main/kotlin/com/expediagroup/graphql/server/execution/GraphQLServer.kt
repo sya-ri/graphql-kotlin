@@ -40,6 +40,7 @@ open class GraphQLServer<Request>(
 ) {
     /**
      * Parse a single request for experimental incremental delivery. Batch requests require the JSON route.
+     * Apply custom policies from [execute] here as well, or enforce them in the shared context factory.
      */
     @ExperimentalDefer
     open suspend fun executeIncrementally(request: Request): Flow<Map<String, Any?>>? {

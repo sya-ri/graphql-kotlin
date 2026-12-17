@@ -16,6 +16,8 @@
 
 package com.expediagroup.graphql.server.execution
 
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import com.expediagroup.graphql.generator.ExperimentalDefer
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
@@ -27,6 +29,27 @@ import kotlin.test.assertFailsWith
 class IncrementalDeliveryTest {
     private val multipart = "multipart/mixed" to mapOf("deferSpec" to "20220824")
     private val json = "application/json" to emptyMap<String, String>()
+
+    @Test
+    fun `explicit JSON preferences take precedence over wildcards`() {
+        val wildcard = "*/*" to emptyMap<String, String>()
+        val rejected = mapOf("q" to "0")
+        val graphql = "application/graphql-response+json"
+        val ranges = listOf(wildcard, json.first to rejected, graphql to rejected)
+        assertEquals(IncrementalDelivery.NOT_ACCEPTABLE, IncrementalDelivery.negotiate(ranges, true))
+        assertEquals(IncrementalDelivery.JSON, IncrementalDelivery.negotiate(listOf(graphql to rejected, json), true))
+        assertEquals(IncrementalDelivery.GRAPHQL_JSON, IncrementalDelivery.negotiate(listOf(graphql to emptyMap(), json), true))
+        assertEquals(IncrementalDelivery.JSON, IncrementalDelivery.negotiate(listOf(json, multipart.first to multipart.second.plus("q" to "0.5"))))
+        assertEquals(IncrementalDelivery.NOT_ACCEPTABLE, IncrementalDelivery.negotiate(listOf(json.first to mapOf("q" to "1.1"))))
+    }
+
+    @Test
+    fun `send exactly one opening and closing delimiter`() = runBlocking {
+        val results = flowOf(mapOf("hasNext" to true), mapOf("hasNext" to false))
+        val parts = IncrementalDelivery.multipart(results) { "{}" }.toList()
+        val header = "Content-Type: application/json; charset=utf-8\r\n\r\n"
+        assertEquals(listOf("\r\n--graphql\r\n$header{}\r\n--graphql\r\n", "$header{}\r\n--graphql--\r\n"), parts)
+    }
 
     @Test
     fun `require explicit supported version and respect quality`() {

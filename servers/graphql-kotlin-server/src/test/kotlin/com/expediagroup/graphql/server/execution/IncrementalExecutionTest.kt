@@ -16,6 +16,17 @@
 
 package com.expediagroup.graphql.server.execution
 
+import graphql.ExecutionResult
+import graphql.execution.instrumentation.SimplePerformantInstrumentation
+import graphql.execution.instrumentation.InstrumentationState
+import graphql.execution.instrumentation.parameters.InstrumentationExecutionParameters
+import graphql.ExecutionInput
+import graphql.execution.instrumentation.tracing.TracingInstrumentation
+import graphql.execution.instrumentation.ChainedInstrumentation
+import io.mockk.every
+import io.mockk.mockk
+import kotlin.test.assertFailsWith
+import kotlinx.coroutines.CancellationException
 import com.expediagroup.graphql.dataloader.KotlinDataLoader
 import com.expediagroup.graphql.dataloader.KotlinDataLoaderRegistryFactory
 import com.expediagroup.graphql.generator.ExperimentalDefer
@@ -71,6 +82,46 @@ class IncrementalExecutionTest {
     }
 
     private fun Map<String, Any?>.patch() = (getValue("incremental") as List<*>).single() as Map<*, *>
+
+    @Test
+    fun `instrumentation can attach extensions without losing deferred data`() {
+        val instrumentation = object : SimplePerformantInstrumentation() {
+            override fun instrumentExecutionResult(
+                executionResult: ExecutionResult,
+                parameters: InstrumentationExecutionParameters,
+                state: InstrumentationState?
+            ): CompletableFuture<ExecutionResult> = CompletableFuture.completedFuture(
+                executionResult.transform { it.extensions(mapOf("trace" to "id")) }
+            )
+        }
+        val engine = GraphQL.newGraphQL(schema).instrumentation(instrumentation).build()
+        val results = runBlocking {
+            GraphQLRequestHandler(engine).executeIncrementally(GraphQLRequest("{ ... @defer { items { id } } }")).toList()
+        }
+        assertEquals(mapOf("trace" to "id"), results.first()["extensions"])
+        assertEquals(listOf(true, false), results.map { it["hasNext"] })
+    }
+
+    @Test
+    fun `reject tracing that loses the incremental publisher`() {
+        val graphQL = GraphQL.newGraphQL(schema).instrumentation(ChainedInstrumentation(ChainedInstrumentation(TracingInstrumentation()))).build()
+        val result = runBlocking {
+            GraphQLRequestHandler(graphQL).executeIncrementally(GraphQLRequest("{ ... @defer { items { id } } }")).toList().single()
+        }
+        assertTrue(result.containsKey("errors"))
+    }
+
+    @Test
+    fun `execution failures are errors but cancellation propagates`() {
+        val graphQL = mockk<GraphQL> {
+            every { instrumentation } returns ChainedInstrumentation()
+            every { executeAsync(any<ExecutionInput>()) } throws IllegalStateException("failed") andThenThrows CancellationException()
+        }
+        val results = GraphQLRequestHandler(graphQL).executeIncrementally(GraphQLRequest("{ immediate }"))
+        val errors = runBlocking { results.toList().single()["errors"] } as List<*>
+        assertEquals("failed", (errors.single() as Map<*, *>)["message"])
+        assertFailsWith<CancellationException> { runBlocking { results.toList() } }
+    }
 
     @Test
     fun `ordinary requests and disabled fragments have one complete result`() {
