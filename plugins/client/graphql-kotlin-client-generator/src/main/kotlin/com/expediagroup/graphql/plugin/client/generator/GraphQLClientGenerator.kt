@@ -126,11 +126,18 @@ class GraphQLClientGenerator(
             )
 
             val queryConstName = capitalizedOperationName.toUpperUnderscore()
-            val queryConstProp = PropertySpec.builder(queryConstName, STRING)
-                .addModifiers(KModifier.CONST)
-                .initializer("%S", queryConst)
-                .build()
-            operationFileSpec.addProperty(queryConstProp)
+            val queryPropertyBuilder = PropertySpec.builder("query", STRING, KModifier.OVERRIDE)
+            if (queryConstName == capitalizedOperationName) {
+                // An operation like Q already uses the constant's name for its generated class.
+                queryPropertyBuilder.initializer("%S", queryConst)
+            } else {
+                val queryConstProp = PropertySpec.builder(queryConstName, STRING)
+                    .addModifiers(KModifier.CONST)
+                    .initializer("%S", queryConst)
+                    .build()
+                operationFileSpec.addProperty(queryConstProp)
+                queryPropertyBuilder.initializer("%N", queryConstProp)
+            }
 
             val rootType = findRootType(operationDefinition)
             val graphQLResponseTypeSpec = generateGraphQLObjectTypeSpec(context, rootType, operationDefinition.selectionSet, "Result")
@@ -140,9 +147,7 @@ class GraphQLClientGenerator(
                 .addAnnotation(Generated::class)
                 .addSuperinterface(ClassName(CORE_TYPES_PACKAGE, "GraphQLClientRequest").parameterizedBy(kotlinResultTypeName))
 
-            var queryProperty: PropertySpec = PropertySpec.builder("query", STRING, KModifier.OVERRIDE)
-                .initializer("%N", queryConstProp)
-                .build()
+            var queryProperty: PropertySpec = queryPropertyBuilder.build()
             var operationNameProperty: PropertySpec? = if (operationDefinition.name != null) {
                 PropertySpec.builder("operationName", STRING, KModifier.OVERRIDE)
                     .initializer("%S", operationDefinition.name)
