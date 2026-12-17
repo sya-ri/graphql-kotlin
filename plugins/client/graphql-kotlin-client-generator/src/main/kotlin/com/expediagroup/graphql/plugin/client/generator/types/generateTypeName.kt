@@ -269,6 +269,7 @@ private fun calculateSelectedFields(
     path: String = ""
 ): Set<String> {
     val result = mutableSetOf<String>()
+    // A cache hit skips fragment expansion, including validation of conditional selections.
     selectionSet.selections.forEach { selection ->
         when (selection) {
             is Field -> {
@@ -276,6 +277,7 @@ private fun calculateSelectedFields(
                 result.add(path + fieldName)
                 selection.selectionSet?.let {
                     result.addAll(calculateSelectedFields(context, targetType, it, "$path$fieldName."))
+                    if (selection.hasConditionalDirective()) result.add("$path$fieldName...?")
                 }
             }
             is InlineFragment -> {

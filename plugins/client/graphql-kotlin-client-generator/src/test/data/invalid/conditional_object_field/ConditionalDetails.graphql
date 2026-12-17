@@ -1,5 +1,9 @@
 query ConditionalDetails($skipValue: Boolean!) {
-  complexObjectQuery {
+  first: complexObjectQuery {
+    details { id }
+    ... on ComplexObject { details { value } }
+  }
+  second: complexObjectQuery {
     details { id }
     ... on ComplexObject { details @skip(if: $skipValue) { value } }
   }
