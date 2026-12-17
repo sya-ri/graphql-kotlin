@@ -17,7 +17,6 @@
 package com.expediagroup.graphql.generator.extensions
 
 import com.expediagroup.graphql.generator.ExperimentalDefer
-import graphql.GraphQL
 import com.expediagroup.graphql.generator.TopLevelObject
 import com.expediagroup.graphql.generator.annotations.GraphQLDescription
 import com.expediagroup.graphql.generator.annotations.GraphQLDirective
@@ -27,6 +26,7 @@ import com.expediagroup.graphql.generator.getTestSchemaConfigWithMockedDirective
 import com.expediagroup.graphql.generator.scalars.ID
 import com.expediagroup.graphql.generator.testSchemaConfig
 import com.expediagroup.graphql.generator.toSchema
+import graphql.GraphQL
 import graphql.introspection.Introspection
 import graphql.schema.GraphQLSchema
 import org.junit.jupiter.api.Test
@@ -38,7 +38,7 @@ class GraphQLSchemaExtensionsTest {
 
     @Test
     @OptIn(ExperimentalDefer::class)
-    fun `defer is advertised only with an incremental transport`() {
+    fun `advertise defer in SDL and introspection only when enabled`() {
         listOf(false, true).forEach { enabled ->
             val config = testSchemaConfig().apply { deferEnabled = enabled }
             val schema = toSchema(config, listOf(TopLevelObject(SimpleQuery())))

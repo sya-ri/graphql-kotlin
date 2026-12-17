@@ -19,13 +19,10 @@ package com.expediagroup.graphql.plugin.client
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.WireMock
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration
-import graphql.Directives
 import graphql.GraphQL
-import graphql.introspection.IntrospectionResultToSchema
 import graphql.schema.idl.RuntimeWiring
 import graphql.schema.idl.SchemaGenerator
 import graphql.schema.idl.SchemaParser
-import graphql.schema.idl.SchemaPrinter
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlinx.coroutines.runBlocking
@@ -34,24 +31,13 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.BufferedReader
 import java.net.UnknownHostException
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class IntrospectSchemaTest {
-
-    @Test
-    fun `retain defer when advertised by the endpoint`() {
-        val response = requireNotNull(javaClass.getResource("/introspectionResult.json")).readText()
-            .replace("\"directives\": [", "\"directives\": [{\"name\":\"defer\"},")
-        WireMock.stubFor(
-            WireMock.post("/graphql").willReturn(
-                WireMock.aResponse().withHeader("Content-Type", "application/json").withBody(response)
-            )
-        )
-        assertTrue(introspectSchema("${wireMockServer.baseUrl()}/graphql").contains("directive @defer("))
-    }
 
     @BeforeEach
     fun setUp() {
@@ -124,13 +110,20 @@ class IntrospectSchemaTest {
         )
 
         runBlocking {
-            val sdl = introspectSchema("${wireMockServer.baseUrl()}/graphql", httpHeaders = mapOf("Accept" to "application/json"))
+            val sdl = introspectSchema("${wireMockServer.baseUrl()}/graphql")
             println(sdl)
             assertEquals(expectedSchema, sdl.trim())
         }
     }
 
-    @Test fun `print sdl from introspection query when schema contains an input object with all fields deprecated`() {
+    @Test
+    fun `retain defer when advertised by the endpoint`() {
+        val sdl = introspectTestSchema("type Query { hello: String }")
+        assertTrue(sdl.contains("directive @defer("))
+    }
+
+    @Test
+    fun `print sdl from introspection query when schema contains an input object with all fields deprecated`() {
         val sdl = """
             schema {
               query: Query
@@ -145,27 +138,19 @@ class IntrospectSchemaTest {
             }
         """.trimIndent()
 
-        // Build an executable schema so introspection runs the same code path as production
-        val typeRegistry = SchemaParser().parse(sdl)
-        val schema = SchemaGenerator().makeExecutableSchema(typeRegistry, RuntimeWiring.newRuntimeWiring().build())
+        assertTrue(introspectTestSchema(sdl).contains("ExampleInput"))
+    }
 
-        // Execute the same introspection query used by introspectSchema() in production
+    private fun introspectTestSchema(sdl: String): String {
+        val schema = SchemaGenerator().makeExecutableSchema(SchemaParser().parse(sdl), RuntimeWiring.newRuntimeWiring().build())
         val result = GraphQL.newGraphQL(schema).build().execute(INTROSPECTION_QUERY)
-        @Suppress("UNCHECKED_CAST")
-        val data = result.getData<Map<String, Any?>>()
-
-        // Mirror the production print logic from introspectSchema.kt
-        val document = IntrospectionResultToSchema().createSchemaDefinition(data)
-        val options = SchemaPrinter.Options.defaultOptions()
-            .includeScalarTypes(true)
-            .includeSchemaDefinition(true)
-            .includeDirectives(true)
-            .includeDirectives { directiveName -> directiveName != Directives.DeferDirective.name }
-
-        // This should not throw any exception printing a valid schemas introspection result
-        val sdlOut = SchemaPrinter(options).print(document)
-
-        assertTrue(sdlOut.contains("ExampleInput"))
+        val body = jacksonObjectMapper().writeValueAsString(result.toSpecification())
+        WireMock.stubFor(
+            WireMock.post("/graphql")
+                .withHeader("Accept", WireMock.containing("application/json"))
+                .willReturn(WireMock.aResponse().withHeader("Content-Type", "application/json").withBody(body))
+        )
+        return introspectSchema("${wireMockServer.baseUrl()}/graphql", httpHeaders = mapOf("Accept" to "application/json"))
     }
 
     @Test

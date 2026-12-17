@@ -16,8 +16,6 @@
 
 package com.expediagroup.graphql.generator
 
-import graphql.Directives
-import graphql.schema.FieldCoordinates
 import com.expediagroup.graphql.generator.internal.extensions.getGraphQLDescription
 import com.expediagroup.graphql.generator.internal.extensions.getKClass
 import com.expediagroup.graphql.generator.internal.state.AdditionalType
@@ -28,6 +26,8 @@ import com.expediagroup.graphql.generator.internal.types.generateMutations
 import com.expediagroup.graphql.generator.internal.types.generateQueries
 import com.expediagroup.graphql.generator.internal.types.generateSchemaDirectives
 import com.expediagroup.graphql.generator.internal.types.generateSubscriptions
+import graphql.Directives
+import graphql.schema.FieldCoordinates
 import graphql.schema.GraphQLCodeRegistry
 import graphql.schema.GraphQLDirective
 import graphql.schema.GraphQLNamedType
