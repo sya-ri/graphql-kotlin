@@ -21,6 +21,7 @@ import com.expediagroup.graphql.examples.server.ktor.schema.dataloaders.Universi
 import com.expediagroup.graphql.server.extensions.getValueFromDataLoader
 import com.expediagroup.graphql.server.extensions.getValuesFromDataLoader
 import graphql.schema.DataFetchingEnvironment
+import java.util.Optional
 import java.util.concurrent.CompletableFuture
 
 data class Course(
@@ -31,12 +32,14 @@ data class Course(
 ) {
     fun university(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<University?> {
         return if (universityId != null) {
-            dataFetchingEnvironment.getValueFromDataLoader(UniversityDataLoader.dataLoaderName, universityId)
+            dataFetchingEnvironment.getValueFromDataLoader<Int, Optional<University>>(UniversityDataLoader.dataLoaderName, universityId)
+                .thenApply { it.orElse(null) }
         } else CompletableFuture.completedFuture(null)
     }
 
     fun books(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<List<Book>> {
-        return dataFetchingEnvironment.getValuesFromDataLoader(BookDataLoader.dataLoaderName, bookIds)
+        return dataFetchingEnvironment.getValuesFromDataLoader<Int, Optional<Book>>(BookDataLoader.dataLoaderName, bookIds)
+            .thenApply { values -> values.mapNotNull { it.orElse(null) } }
     }
 
     companion object {
