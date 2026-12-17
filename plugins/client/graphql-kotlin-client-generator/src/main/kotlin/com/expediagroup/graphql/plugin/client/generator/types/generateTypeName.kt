@@ -280,6 +280,7 @@ private fun calculateSelectedFields(
             }
             is InlineFragment -> {
                 val targetFragmentType = checkNotNull(selection.typeCondition).name
+                if (selection.hasConditionalDirective()) result.add("$path...$targetFragmentType?")
                 val fragmentPathPrefix = if (targetFragmentType == targetType) {
                     path
                 } else {
@@ -290,6 +291,7 @@ private fun calculateSelectedFields(
             is FragmentSpread -> {
                 val fragmentDefinition = context.queryDocument.findFragmentDefinition(context, checkNotNull(selection.name), targetType)
                 val targetFragmentType = checkNotNull(fragmentDefinition.typeCondition).name
+                if (selection.hasConditionalDirective()) result.add("$path...$targetFragmentType?")
                 val fragmentPathPrefix = if (targetFragmentType == targetType) {
                     path
                 } else {

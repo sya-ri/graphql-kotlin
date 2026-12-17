@@ -27,4 +27,10 @@ public data class ComplexObject(
    */
   @get:JsonProperty(value = "details")
   public val details: DetailsObject,
+  /**
+   * Optional value
+   * Second line of the description
+   */
+  @get:JsonProperty(value = "optional")
+  public val optional: String? = null,
 )

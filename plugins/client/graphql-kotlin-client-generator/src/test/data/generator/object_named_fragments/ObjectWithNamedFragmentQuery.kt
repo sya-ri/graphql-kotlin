@@ -8,7 +8,7 @@ import kotlin.String
 import kotlin.reflect.KClass
 
 public const val OBJECT_WITH_NAMED_FRAGMENT_QUERY: String =
-    "query ObjectWithNamedFragmentQuery {\n  complexObjectQuery {\n    ...complexObjectFields\n  }\n}\n\nfragment complexObjectFields on ComplexObject {\n  id\n  name\n  details {\n    ...detailObjectFields\n  }\n}\n\nfragment detailObjectFields on DetailsObject {\n  value\n}"
+    "query ObjectWithNamedFragmentQuery {\n  complexObjectQuery {\n    ...complexObjectFields\n    ... on ComplexObject {\n      id\n      details { id }\n      optional\n    }\n  }\n}\n\nfragment complexObjectFields on ComplexObject {\n  id\n  ... on ComplexObject { name }\n  details {\n    ...detailObjectFields\n  }\n}\n\nfragment detailObjectFields on DetailsObject {\n  id\n  value\n}"
 
 @Generated
 public class ObjectWithNamedFragmentQuery :

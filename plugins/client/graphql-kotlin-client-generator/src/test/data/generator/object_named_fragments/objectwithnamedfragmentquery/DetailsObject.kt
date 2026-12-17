@@ -2,6 +2,7 @@ package com.expediagroup.graphql.generated.objectwithnamedfragmentquery
 
 import com.expediagroup.graphql.client.Generated
 import com.fasterxml.jackson.`annotation`.JsonProperty
+import kotlin.Int
 import kotlin.String
 
 /**
@@ -9,6 +10,11 @@ import kotlin.String
  */
 @Generated
 public data class DetailsObject(
+  /**
+   * Unique identifier
+   */
+  @get:JsonProperty(value = "id")
+  public val id: Int,
   /**
    * Actual detail value
    */
