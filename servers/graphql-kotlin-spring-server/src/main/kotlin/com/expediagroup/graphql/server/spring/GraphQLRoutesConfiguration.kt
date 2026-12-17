@@ -16,6 +16,20 @@
 
 package com.expediagroup.graphql.server.spring
 
+import org.springframework.beans.factory.annotation.Value
+import com.expediagroup.graphql.generator.ExperimentalDefer
+import com.expediagroup.graphql.server.execution.IncrementalDelivery
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.web.reactive.function.server.ServerResponse
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.reactor.asFlux
+import kotlinx.coroutines.reactor.awaitSingle
+import reactor.core.publisher.Mono
+import org.springframework.core.ResolvableType
+import org.springframework.core.io.buffer.DataBufferUtils
+import org.springframework.http.codec.EncoderHttpMessageWriter
+import org.springframework.core.codec.Encoder
 import com.expediagroup.graphql.server.spring.execution.SpringGraphQLServer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -38,13 +52,30 @@ class GraphQLRoutesConfiguration(
     private val graphQLServer: SpringGraphQLServer
 ) {
 
+    @Value("\${graphql.defer.enabled:false}")
+    private var deferEnabled = false
+
+    @OptIn(ExperimentalDefer::class)
     @Bean
     fun graphQLRoutes() = coRouter {
+        require(!deferEnabled || (!config.batching.enabled && !config.federation.enabled)) {
+            "Experimental @defer requires a non-federated schema and automatic DataLoader dispatch"
+        }
         val isEndpointRequest = POST(config.endpoint) or GET(config.endpoint)
         val isNotWebSocketRequest = headers { isWebSocketHeaders(it) }.not()
 
-        (isEndpointRequest and isNotWebSocketRequest).invoke { serverRequest ->
+        (isEndpointRequest and isNotWebSocketRequest).invoke route@{ serverRequest ->
             try {
+                if (deferEnabled) {
+                    val ranges = serverRequest.headers().accept().map { media ->
+                        "${media.type}/${media.subtype}" to media.parameters.mapValues { it.value.removeSurrounding("\"") }
+                    }
+                    when (IncrementalDelivery.negotiate(ranges)) {
+                        IncrementalDelivery.MULTIPART -> return@route multipart(serverRequest)
+                        IncrementalDelivery.NOT_ACCEPTABLE -> return@route status(HttpStatus.NOT_ACCEPTABLE).buildAndAwait()
+                        IncrementalDelivery.JSON -> Unit
+                    }
+                }
                 val graphQLResponse = graphQLServer.execute(serverRequest)
                 val acceptMediaType = serverRequest
                     .headers()
@@ -53,10 +84,12 @@ class GraphQLRoutesConfiguration(
                     ?.let { MediaType.APPLICATION_GRAPHQL_RESPONSE }
                     ?: MediaType.APPLICATION_JSON
                 if (graphQLResponse != null) {
-                    ok().contentType(acceptMediaType).bodyValueAndAwait(graphQLResponse)
+                    ok().apply { if (deferEnabled) varyBy(HttpHeaders.ACCEPT) }.contentType(acceptMediaType).bodyValueAndAwait(graphQLResponse)
                 } else {
                     badRequest().buildAndAwait()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 badRequest().buildAndAwait()
             }
@@ -67,6 +100,33 @@ class GraphQLRoutesConfiguration(
      * These headers are defined in the HTTP Protocol upgrade mechanism that identify a web socket request
      * https://developer.mozilla.org/en-US/docs/Web/HTTP/Protocol_upgrade_mechanism
      */
+    @OptIn(ExperimentalDefer::class)
+    private suspend fun multipart(request: ServerRequest): ServerResponse {
+        val results = graphQLServer.executeIncrementally(request) ?: return ServerResponse.badRequest().buildAndAwait()
+        return ServerResponse.ok()
+            .varyBy(HttpHeaders.ACCEPT)
+            .contentType(MediaType.parseMediaType(IncrementalDelivery.CONTENT_TYPE))
+            .body { response, context ->
+                val type = ResolvableType.forClass(Map::class.java)
+                val writer = context.messageWriters().filterIsInstance<EncoderHttpMessageWriter<*>>()
+                    .first { it.canWrite(type, MediaType.APPLICATION_JSON) }
+                @Suppress("UNCHECKED_CAST")
+                val encoder = writer.encoder as Encoder<Any>
+                val factory = response.bufferFactory()
+                val parts = IncrementalDelivery.multipart(results) { result ->
+                    val buffer = encoder.encodeValue(result, factory, type, MediaType.APPLICATION_JSON, emptyMap())
+                    try {
+                        buffer.toString(Charsets.UTF_8)
+                    } finally {
+                        DataBufferUtils.release(buffer)
+                    }
+                }
+                response.writeAndFlushWith(parts.asFlux().map { part ->
+                    Mono.fromSupplier { factory.wrap(part.toByteArray()) }
+                })
+            }.awaitSingle()
+    }
+
     private fun isWebSocketHeaders(headers: ServerRequest.Headers): Boolean {
         val isUpgrade = requestContainsHeader(headers, "Connection", "Upgrade")
         val isWebSocket = requestContainsHeader(headers, "Upgrade", "websocket")

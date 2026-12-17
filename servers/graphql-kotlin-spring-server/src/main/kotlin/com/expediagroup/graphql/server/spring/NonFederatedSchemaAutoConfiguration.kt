@@ -16,6 +16,8 @@
 
 package com.expediagroup.graphql.server.spring
 
+import org.springframework.beans.factory.annotation.Value
+import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.generator.ClasspathTypeResolver
 import com.expediagroup.graphql.generator.GraphQLTypeResolver
 import com.expediagroup.graphql.generator.SchemaGeneratorConfig
@@ -52,6 +54,9 @@ class NonFederatedSchemaAutoConfiguration(
     private val config: GraphQLConfigurationProperties
 ) {
 
+    @Value("\${graphql.defer.enabled:false}")
+    private var deferEnabled = false
+
     private val logger = LoggerFactory.getLogger(NonFederatedSchemaAutoConfiguration::class.java)
 
     @Bean
@@ -60,6 +65,7 @@ class NonFederatedSchemaAutoConfiguration(
 
     @Bean
     @ConditionalOnMissingBean
+    @OptIn(ExperimentalDefer::class)
     fun schemaConfig(
         topLevelNames: Optional<TopLevelNames>,
         hooks: Optional<SchemaGeneratorHooks>,
@@ -72,7 +78,7 @@ class NonFederatedSchemaAutoConfiguration(
         dataFetcherFactoryProvider = dataFetcherFactoryProvider,
         introspectionEnabled = config.introspection.enabled,
         typeResolver = typeResolver
-    )
+    ).apply { deferEnabled = this@NonFederatedSchemaAutoConfiguration.deferEnabled }
 
     @Bean
     @ConditionalOnMissingBean
