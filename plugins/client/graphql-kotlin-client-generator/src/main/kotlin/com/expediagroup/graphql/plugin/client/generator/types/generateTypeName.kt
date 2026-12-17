@@ -273,7 +273,8 @@ private fun calculateSelectedFields(
         when (selection) {
             is Field -> {
                 val fieldName = selection.alias ?: checkNotNull(selection.name)
-                result.add(path + fieldName)
+                // @skip and @include make the generated property nullable.
+                result.add(path + fieldName + if (selection.isConditional()) "?" else "")
                 selection.selectionSet?.let {
                     result.addAll(calculateSelectedFields(context, targetType, it, "$path$fieldName."))
                 }

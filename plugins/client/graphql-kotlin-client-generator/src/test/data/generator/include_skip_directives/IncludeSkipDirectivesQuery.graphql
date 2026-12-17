@@ -1,4 +1,7 @@
 query IncludeSkipDirectivesQuery($includeCondition: Boolean!, $skipCondition: Boolean!) {
+  required: complexObjectQuery { name }
+  included: complexObjectQuery { name @include(if: $includeCondition) }
+  skipped: complexObjectQuery { name @skip(if: $skipCondition) }
   enumQuery @include(if: $includeCondition)
   scalarQuery @skip(if: $skipCondition) {
     count
