@@ -1,0 +1,21 @@
+query Deferred {
+  required: complexObjectQuery { name }
+  optional: complexObjectQuery { ... on ComplexObject @defer { name @include(if: false) } }
+  interfaceQuery {
+    __typename
+    ... @defer { id }
+    ... on FirstInterfaceImplementation { ... @defer { intValue } }
+    ...Second @defer
+  }
+  ... @defer(label: "root") {
+    complexObjectQuery {
+      ...Identity
+      details { id }
+      ... @defer { id name }
+      ...Details @defer
+    }
+  }
+}
+fragment Identity on ComplexObject { id }
+fragment Details on ComplexObject { details { ... @defer { value } } }
+fragment Second on SecondInterfaceImplementation { floatValue }

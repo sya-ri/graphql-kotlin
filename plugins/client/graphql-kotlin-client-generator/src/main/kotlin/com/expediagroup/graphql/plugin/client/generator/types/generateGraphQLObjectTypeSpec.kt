@@ -20,6 +20,7 @@ import com.expediagroup.graphql.client.Generated
 import com.expediagroup.graphql.plugin.client.generator.GraphQLClientGeneratorContext
 import com.expediagroup.graphql.plugin.client.generator.GraphQLSerializer
 import com.expediagroup.graphql.plugin.client.generator.exceptions.InvalidSelectionSetException
+import com.expediagroup.graphql.plugin.client.generator.extensions.expandDeferredFragments
 import com.expediagroup.graphql.plugin.client.generator.extensions.findFragmentDefinition
 import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.FunSpec
@@ -45,6 +46,7 @@ internal fun generateGraphQLObjectTypeSpec(
         throw InvalidSelectionSetException(context.operationName, objectDefinition.name, "object")
     }
 
+    val expanded = selectionSet.expandDeferredFragments(context, objectDefinition.name)
     val typeName = objectNameOverride ?: objectDefinition.name
     val objectTypeSpecBuilder = TypeSpec.classBuilder(typeName)
         .addModifiers(KModifier.DATA)
@@ -61,7 +63,7 @@ internal fun generateGraphQLObjectTypeSpec(
     generatePropertySpecs(
         context = context,
         objectName = objectDefinition.name,
-        selectionSet = selectionSet,
+        selectionSet = expanded,
         fieldDefinitions = objectDefinition.fieldDefinitions
     ).forEach { propertySpec ->
         objectTypeSpecBuilder.addProperty(propertySpec)
@@ -76,14 +78,14 @@ internal fun generateGraphQLObjectTypeSpec(
         constructorBuilder.addParameter(constructorParameter.build())
     }
 
-    selectionSet.getSelectionsOfType(FragmentSpread::class.java)
+    expanded.getSelectionsOfType(FragmentSpread::class.java)
         .forEach { fragment ->
             val fragmentDefinition = context.queryDocument
                 .findFragmentDefinition(context, fragment.name, objectDefinition.name)
             generatePropertySpecs(
                 context = context,
                 objectName = objectDefinition.name,
-                selectionSet = fragmentDefinition.selectionSet,
+                selectionSet = fragmentDefinition.selectionSet.expandDeferredFragments(context, objectDefinition.name),
                 fieldDefinitions = objectDefinition.fieldDefinitions
             ).forEach { propertySpec ->
                 objectTypeSpecBuilder.addProperty(propertySpec)

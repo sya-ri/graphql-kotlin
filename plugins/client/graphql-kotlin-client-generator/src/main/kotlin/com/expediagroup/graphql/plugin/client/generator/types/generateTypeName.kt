@@ -20,7 +20,9 @@ import com.expediagroup.graphql.plugin.client.generator.GraphQLClientGeneratorCo
 import com.expediagroup.graphql.plugin.client.generator.GraphQLSerializer
 import com.expediagroup.graphql.plugin.client.generator.ScalarConverterInfo
 import com.expediagroup.graphql.plugin.client.generator.exceptions.UnknownGraphQLTypeException
+import com.expediagroup.graphql.plugin.client.generator.extensions.expandDeferredFragments
 import com.expediagroup.graphql.plugin.client.generator.extensions.findFragmentDefinition
+import com.expediagroup.graphql.plugin.client.generator.extensions.isConditional
 import com.squareup.kotlinpoet.AnnotationSpec
 import com.squareup.kotlinpoet.BOOLEAN
 import com.squareup.kotlinpoet.ClassName
@@ -239,7 +241,7 @@ internal fun generateClassName(
     context.classNameCache[graphQLTypeName] = classNames
 
     if (selectionSet != null) {
-        val selectedFields = calculateSelectedFields(context, typeName, selectionSet)
+        val selectedFields = calculateSelectedFields(context, graphQLTypeName, selectionSet)
         context.typeToSelectionSetMap[typeName] = selectedFields
     }
 
@@ -248,18 +250,15 @@ internal fun generateClassName(
 
 private fun ClassName.simpleNameWithoutWrapper() = this.simpleName.substringAfter(".")
 
-private fun isCachedTypeApplicable(context: GraphQLClientGeneratorContext, graphQLTypeName: String, graphQLTypeDefinition: TypeDefinition<*>, selectionSet: SelectionSet): Boolean =
-    when (graphQLTypeDefinition) {
-        is UnionTypeDefinition -> verifySelectionSet(context, graphQLTypeName, selectionSet)
-        is InterfaceTypeDefinition -> verifySelectionSet(context, graphQLTypeName, selectionSet)
-        is ObjectTypeDefinition -> verifySelectionSet(context, graphQLTypeName, selectionSet)
-        else -> true
-    }
-
-private fun verifySelectionSet(context: GraphQLClientGeneratorContext, graphQLTypeName: String, selectionSet: SelectionSet): Boolean {
-    val selectedFields = calculateSelectedFields(context, graphQLTypeName, selectionSet)
-    val cachedTypeFields = context.typeToSelectionSetMap[graphQLTypeName]
-    return selectedFields == cachedTypeFields
+private fun isCachedTypeApplicable(
+    context: GraphQLClientGeneratorContext,
+    cachedTypeName: String,
+    graphQLTypeDefinition: TypeDefinition<*>,
+    selectionSet: SelectionSet
+): Boolean = when (graphQLTypeDefinition) {
+    is UnionTypeDefinition, is InterfaceTypeDefinition, is ObjectTypeDefinition ->
+        calculateSelectedFields(context, graphQLTypeDefinition.name, selectionSet) == context.typeToSelectionSetMap[cachedTypeName]
+    else -> true
 }
 
 private fun calculateSelectedFields(
@@ -269,11 +268,13 @@ private fun calculateSelectedFields(
     path: String = ""
 ): Set<String> {
     val result = mutableSetOf<String>()
-    selectionSet.selections.forEach { selection ->
+    // Compare the same completed selection that will be used to generate the result type.
+    selectionSet.expandDeferredFragments(context, targetType).selections.forEach { selection ->
         when (selection) {
             is Field -> {
                 val fieldName = selection.alias ?: checkNotNull(selection.name)
-                result.add(path + fieldName)
+                // A conditionally omitted field needs a nullable property even in a complete response.
+                result.add(path + fieldName + if (selection.isConditional()) "?" else "")
                 selection.selectionSet?.let {
                     result.addAll(calculateSelectedFields(context, targetType, it, "$path$fieldName."))
                 }

@@ -1,0 +1,4 @@
+query Conditional {
+  first: complexObjectQuery { name }
+  second: complexObjectQuery { ... @defer @skip(if: true) { name } }
+}
