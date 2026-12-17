@@ -18,7 +18,6 @@ package com.expediagroup.graphql.examples.server.ktor.schema.dataloaders
 
 import com.expediagroup.graphql.examples.server.ktor.schema.models.Course
 import com.expediagroup.graphql.dataloader.KotlinDataLoader
-import kotlinx.coroutines.runBlocking
 import graphql.GraphQLContext
 import org.dataloader.DataLoaderFactory
 import java.util.Optional
@@ -29,7 +28,8 @@ val CourseDataLoader = object : KotlinDataLoader<Int, Optional<Course>> {
     override fun getDataLoader(graphQLContext: GraphQLContext) =
         DataLoaderFactory.newDataLoader { ids ->
             CompletableFuture.supplyAsync {
-                runBlocking { Course.search(ids).map { Optional.ofNullable(it) }.toMutableList() }
+                val byId = Course.search(ids).associateBy { it.id }
+                ids.map { Optional.ofNullable(byId[it]) }
             }
         }
 }

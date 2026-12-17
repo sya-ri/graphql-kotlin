@@ -22,6 +22,7 @@ import com.expediagroup.graphql.generator.annotations.GraphQLDescription
 import com.expediagroup.graphql.server.extensions.getValuesFromDataLoader
 import com.expediagroup.graphql.server.operations.Query
 import graphql.schema.DataFetchingEnvironment
+import java.util.Optional
 import java.util.concurrent.CompletableFuture
 
 /**
@@ -31,7 +32,8 @@ class BookQueryService : Query {
     @GraphQLDescription("Return list of books based on BookSearchParameter options")
     @Suppress("unused")
     fun searchBooks(params: BookSearchParameters, dfe: DataFetchingEnvironment): CompletableFuture<List<Book>> =
-        dfe.getValuesFromDataLoader(BookDataLoader.dataLoaderName, params.ids)
+        dfe.getValuesFromDataLoader<Int, Optional<Book>>(BookDataLoader.dataLoaderName, params.ids)
+            .thenApply { values -> values.mapNotNull { it.orElse(null) } }
 }
 
 data class BookSearchParameters(val ids: List<Int>)

@@ -29,7 +29,8 @@ val UniversityDataLoader = object : KotlinDataLoader<Int, Optional<University>> 
     override fun getDataLoader(graphQLContext: GraphQLContext) =
         DataLoaderFactory.newDataLoader { ids ->
             CompletableFuture.supplyAsync {
-                runBlocking { University.search(ids).map { Optional.ofNullable(it) }.toMutableList() }
+                val byId = runBlocking { University.search(ids) }.associateBy { it.id }
+                ids.map { Optional.ofNullable(byId[it]) }
             }
         }
 }

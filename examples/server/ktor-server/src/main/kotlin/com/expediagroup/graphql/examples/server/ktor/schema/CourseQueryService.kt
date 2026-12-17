@@ -21,11 +21,13 @@ import com.expediagroup.graphql.examples.server.ktor.schema.models.Course
 import com.expediagroup.graphql.server.extensions.getValuesFromDataLoader
 import com.expediagroup.graphql.server.operations.Query
 import graphql.schema.DataFetchingEnvironment
+import java.util.Optional
 import java.util.concurrent.CompletableFuture
 
 class CourseQueryService : Query {
     fun searchCourses(params: CourseSearchParameters, dfe: DataFetchingEnvironment): CompletableFuture<List<Course>> =
-        dfe.getValuesFromDataLoader(CourseDataLoader.dataLoaderName, params.ids)
+        dfe.getValuesFromDataLoader<Int, Optional<Course>>(CourseDataLoader.dataLoaderName, params.ids)
+            .thenApply { values -> values.mapNotNull { it.orElse(null) } }
 }
 
 data class CourseSearchParameters(val ids: List<Int>)
