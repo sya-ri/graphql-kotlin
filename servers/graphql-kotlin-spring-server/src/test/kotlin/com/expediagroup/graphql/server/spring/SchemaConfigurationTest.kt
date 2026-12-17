@@ -57,6 +57,16 @@ class SchemaConfigurationTest {
         .withConfiguration(AutoConfigurations.of(GraphQLAutoConfiguration::class.java))
 
     @Test
+    fun `do not bypass a custom request handler when defer is enabled`() {
+        contextRunner.withUserConfiguration(BasicConfiguration::class.java, CustomHandlerConfiguration::class.java)
+            .withPropertyValues("graphql.packages=com.expediagroup.graphql.server.spring", "graphql.defer.enabled=true")
+            .run { ctx ->
+                assertThat(ctx).hasFailed()
+                assertThat(ctx.startupFailure).hasRootCauseMessage("Experimental @defer requires the default SpringGraphQLServer and GraphQLRequestHandler")
+            }
+    }
+
+    @Test
     fun `verify schema auto configuration`() {
         contextRunner.withUserConfiguration(BasicConfiguration::class.java)
             .withPropertyValues("graphql.packages=com.expediagroup.graphql.server.spring")
@@ -144,6 +154,12 @@ class SchemaConfigurationTest {
 
         @Bean
         fun dataLoader(): FooDataLoader = FooDataLoader()
+    }
+
+    @Configuration
+    class CustomHandlerConfiguration {
+        @Bean
+        fun requestHandler(graphQL: GraphQL): GraphQLRequestHandler = object : GraphQLRequestHandler(graphQL) {}
     }
 
     @Configuration

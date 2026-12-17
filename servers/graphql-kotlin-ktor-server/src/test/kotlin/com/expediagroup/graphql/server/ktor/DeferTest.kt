@@ -18,10 +18,13 @@ package com.expediagroup.graphql.server.ktor
 
 import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.server.operations.Query
+import io.ktor.server.application.Application
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.http.HttpRequestLifecycle
 import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
@@ -39,19 +42,9 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalDefer::class)
 class DeferTest {
     @Test
-    fun `flush the initial part before completing the deferred resolver`() = runBlocking {
+    fun `negotiate, flush and cancel incremental responses over HTTP`() = runBlocking {
         val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
-            install(GraphQL) {
-                schema {
-                    packages = listOf(DeferTest::class.java.packageName)
-                    queries = listOf(query)
-                }
-                server { deferEnabled = true }
-            }
-            routing {
-                graphQLGetRoute()
-                graphQLPostRoute()
-            }
+            configureGraphQL()
         }.start(wait = false)
         try {
             val port = server.engine.resolvedConnectors().single().port
@@ -61,6 +54,29 @@ class DeferTest {
         } finally {
             query.gate.cancel()
             server.stop(0, 1000)
+        }
+    }
+
+    @Test
+    fun `reuse the application request lifecycle when defer is enabled`() = testApplication {
+        application {
+            install(HttpRequestLifecycle) { cancelCallOnClose = true }
+            configureGraphQL()
+        }
+        startApplication()
+    }
+
+    private fun Application.configureGraphQL() {
+        install(GraphQL) {
+            schema {
+                packages = listOf(DeferTest::class.java.packageName)
+                queries = listOf(query)
+            }
+            server { deferEnabled = true }
+        }
+        routing {
+            graphQLGetRoute()
+            graphQLPostRoute()
         }
     }
 
@@ -90,14 +106,15 @@ class DeferTest {
 
     private val mapper = jacksonObjectMapper()
 
-    private fun request(port: Int, accept: String, field: String = "slow"): HttpURLConnection {
+    private fun request(port: Int, accept: String, field: String = "slow", batch: Boolean = false): HttpURLConnection {
         val connection = URI("http://127.0.0.1:$port/graphql").toURL().openConnection() as HttpURLConnection
         connection.readTimeout = 10000
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json")
         connection.setRequestProperty("Accept", accept)
         connection.outputStream.use {
-            it.write("""{"query":"{ fast ... @defer { $field } }"}""".toByteArray())
+            val operation = """{"query":"{ fast ... @defer { $field } }"}"""
+            it.write((if (batch) "[$operation]" else operation).toByteArray())
         }
         return connection
     }
@@ -107,6 +124,7 @@ class DeferTest {
         assertEquals(200, connection.responseCode)
         assertTrue(connection.contentType.startsWith("multipart/mixed"))
         assertTrue(connection.contentType.contains("boundary=graphql"))
+        assertTrue(connection.contentType.contains("deferSpec=20220824", ignoreCase = true))
         connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
             fun readPart(): JsonNode {
                 assertEquals("Content-Type: application/json; charset=utf-8", reader.readLine())
@@ -147,6 +165,13 @@ class DeferTest {
         assertTrue(fallback.contentType.startsWith("application/json"))
         fallback.inputStream.use { assertEquals("東京", mapper.readTree(it).at("/data/other").asString()) }
         assertEquals(406, request(port, "multipart/mixed; incrementalSpec=v0.2", "other: fast").responseCode)
+
+        val accept = "multipart/mixed; deferSpec=20220824"
+        val batch = request(port, "$accept, application/json", "other: fast", batch = true)
+        assertEquals(200, batch.responseCode)
+        assertTrue(batch.contentType.startsWith("application/json"))
+        batch.inputStream.use { assertEquals("東京", mapper.readTree(it).at("/0/data/other").asString()) }
+        assertEquals(406, request(port, accept, "other: fast", batch = true).responseCode)
     }
 
     private suspend fun verifyCancellation(port: Int) {

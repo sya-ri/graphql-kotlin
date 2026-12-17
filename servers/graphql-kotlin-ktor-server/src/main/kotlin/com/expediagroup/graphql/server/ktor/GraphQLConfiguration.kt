@@ -16,10 +16,10 @@
 
 package com.expediagroup.graphql.server.ktor
 
-import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.apq.cache.AutomaticPersistedQueriesCache
 import com.expediagroup.graphql.apq.cache.DefaultAutomaticPersistedQueriesCache
 import com.expediagroup.graphql.dataloader.KotlinDataLoaderRegistryFactory
+import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.generator.TopLevelNames
 import com.expediagroup.graphql.generator.execution.KotlinDataFetcherFactoryProvider
 import com.expediagroup.graphql.generator.execution.SimpleKotlinDataFetcherFactoryProvider
@@ -90,6 +90,7 @@ import kotlin.reflect.KClass
  *   preparsedDocumentProvider = null
  * }
  * server {
+ *   deferEnabled = false
  *   contextFactory = DefaultKtorGraphQLContextFactory()
  *   jacksonConfiguration = { }
  *   requestParser = KtorGraphQLRequestParser(jacksonObjectMapper())

@@ -19,13 +19,14 @@ package com.expediagroup.graphql.server.execution
 import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.generator.extensions.get
 import com.expediagroup.graphql.generator.extensions.plus
+import com.expediagroup.graphql.server.execution.IncrementalDelivery.Format
 import com.expediagroup.graphql.server.types.GraphQLRequest
 import com.expediagroup.graphql.server.types.GraphQLResponse
+import com.expediagroup.graphql.server.types.GraphQLServerRequest
 import com.expediagroup.graphql.server.types.GraphQLServerResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.Flow
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -39,13 +40,29 @@ open class GraphQLServer<Request>(
     private val requestHandler: GraphQLRequestHandler
 ) {
     /**
-     * Parse a single request for experimental incremental delivery. Batch requests require the JSON route.
-     * Apply custom policies from [execute] here as well, or enforce them in the shared context factory.
+     * Select an HTTP response from the parsed Accept ranges. A batch requires a JSON response.
+     * Return null when the parser cannot produce a request. The context is created here, but a
+     * multipart operation runs on collection. Collect [IncrementalDelivery.Multipart.parts] only once.
+     *
+     * This entry point does not call [execute]. Apply authorization and auditing to both paths.
      */
     @ExperimentalDefer
-    open suspend fun executeIncrementally(request: Request): Flow<Map<String, Any?>>? {
-        val operation = requestParser.parseRequest(request) as? GraphQLRequest ?: return null
-        return requestHandler.executeIncrementally(operation, contextFactory.generateContext(request))
+    open suspend fun executeHttp(
+        request: Request,
+        acceptedTypes: List<Pair<String, Map<String, String>>>,
+        supportsGraphQLJson: Boolean = false
+    ): IncrementalDelivery? = coroutineScope {
+        val operation = requestParser.parseRequest(request) ?: return@coroutineScope null
+        val format = IncrementalDelivery.negotiate(acceptedTypes, supportsGraphQLJson, supportsMultipart = operation is GraphQLRequest)
+        when (format) {
+            Format.NOT_ACCEPTABLE -> IncrementalDelivery.NotAcceptable
+            Format.MULTIPART -> {
+                val results = requestHandler.executeIncrementally(operation as GraphQLRequest, contextFactory.generateContext(request))
+                IncrementalDelivery.Multipart(results)
+            }
+            Format.JSON, Format.GRAPHQL_JSON ->
+                IncrementalDelivery.Json(executeParsed(request, operation), useGraphQLResponseMediaType = format == Format.GRAPHQL_JSON)
+        }
     }
 
     /**
@@ -58,21 +75,22 @@ open class GraphQLServer<Request>(
      */
     open suspend fun execute(
         request: Request
-    ): GraphQLServerResponse? =
-        coroutineScope {
-            requestParser.parseRequest(request)?.let { graphQLRequest ->
-                val graphQLContext = contextFactory.generateContext(request)
+    ): GraphQLServerResponse? = coroutineScope {
+        requestParser.parseRequest(request)?.let { executeParsed(request, it) }
+    }
 
-                val customCoroutineContext = (graphQLContext.get<CoroutineContext>() ?: EmptyCoroutineContext)
-                val graphQLExecutionScope = CoroutineScope(
-                    coroutineContext + customCoroutineContext + SupervisorJob()
-                )
+    private suspend fun CoroutineScope.executeParsed(request: Request, graphQLRequest: GraphQLServerRequest): GraphQLServerResponse {
+        val graphQLContext = contextFactory.generateContext(request)
 
-                val graphQLContextWithCoroutineScope = graphQLContext + mapOf(
-                    CoroutineScope::class to graphQLExecutionScope
-                )
+        val customCoroutineContext = (graphQLContext.get<CoroutineContext>() ?: EmptyCoroutineContext)
+        val graphQLExecutionScope = CoroutineScope(
+            coroutineContext + customCoroutineContext + SupervisorJob()
+        )
 
-                requestHandler.executeRequest(graphQLRequest, graphQLContextWithCoroutineScope)
-            }
-        }
+        val graphQLContextWithCoroutineScope = graphQLContext + mapOf(
+            CoroutineScope::class to graphQLExecutionScope
+        )
+
+        return requestHandler.executeRequest(graphQLRequest, graphQLContextWithCoroutineScope)
+    }
 }

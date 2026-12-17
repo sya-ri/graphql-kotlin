@@ -29,6 +29,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
@@ -39,7 +40,7 @@ class GraphQLServerTest {
 
     @OptIn(ExperimentalDefer::class)
     @Test
-    fun `incremental delivery only generates context for a parsed single operation`() = runBlocking {
+    fun `a multipart-only request rejects a batch before executing it`() = runBlocking {
         val request = MockHttpRequest()
         val operation = GraphQLRequest("{ hello }")
         val context = GraphQLContext.getDefault()
@@ -51,9 +52,11 @@ class GraphQLServerTest {
         coEvery { factory.generateContext(request) } returns context
         every { handler.executeIncrementally(operation, context) } returns results
         val server = GraphQLServer(parser, factory, handler)
-        assertNull(server.executeIncrementally(request))
-        assertNull(server.executeIncrementally(request))
-        assertSame(results, server.executeIncrementally(request))
+        val accept = listOf("multipart/mixed" to mapOf("deferSpec" to "20220824"))
+        assertNull(server.executeHttp(request, accept))
+        assertSame(IncrementalDelivery.NotAcceptable, server.executeHttp(request, accept))
+        assertIs<IncrementalDelivery.Multipart>(server.executeHttp(request, accept))
+        coVerify(exactly = 3) { parser.parseRequest(request) }
         coVerify(exactly = 1) { factory.generateContext(request) }
     }
 

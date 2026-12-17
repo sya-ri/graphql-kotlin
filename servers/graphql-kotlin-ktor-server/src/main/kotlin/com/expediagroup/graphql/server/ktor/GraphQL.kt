@@ -48,6 +48,7 @@ import io.ktor.http.parseHeaderValue
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.BaseApplicationPlugin
+import io.ktor.server.http.content.suppressCompression
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
@@ -216,22 +217,24 @@ internal suspend fun GraphQL.executeRequest(call: ApplicationCall, mapper: Lazy<
         val ranges = call.request.headers.getAll(HttpHeaders.Accept).orEmpty()
             .flatMap { parseHeaderValue(it) }
             .map { range -> range.value to range.params.associate { it.name to it.value } }
-        when (IncrementalDelivery.negotiate(ranges)) {
-            IncrementalDelivery.NOT_ACCEPTABLE -> return call.respond(HttpStatusCode.NotAcceptable)
-            IncrementalDelivery.MULTIPART -> {
-                val results = server.executeIncrementally(call.request) ?: return call.respond(HttpStatusCode.BadRequest)
-                val parts = IncrementalDelivery.multipart(results, mapper.value::writeValueAsString)
-                return call.respondBytesWriter(ContentType.parse(IncrementalDelivery.CONTENT_TYPE)) {
-                    parts.collect { part ->
+        when (val delivery = server.executeHttp(call.request, ranges)) {
+            null -> call.respond(HttpStatusCode.BadRequest)
+            IncrementalDelivery.NotAcceptable -> call.respond(HttpStatusCode.NotAcceptable)
+            is IncrementalDelivery.Json -> call.respond(delivery.response)
+            is IncrementalDelivery.Multipart -> {
+                // Ktor's compression plugin can buffer the initial part until all resolvers finish.
+                call.suppressCompression()
+                call.respondBytesWriter(ContentType.parse(IncrementalDelivery.CONTENT_TYPE)) {
+                    delivery.parts(mapper.value::writeValueAsString).collect { part ->
                         writeStringUtf8(part)
                         flush()
                     }
                 }
             }
-            IncrementalDelivery.JSON, IncrementalDelivery.GRAPHQL_JSON -> Unit
         }
+    } else {
+        server.executeRequest(call)
     }
-    server.executeRequest(call)
 }
 
 internal suspend inline fun KtorGraphQLServer.executeRequest(call: ApplicationCall) =

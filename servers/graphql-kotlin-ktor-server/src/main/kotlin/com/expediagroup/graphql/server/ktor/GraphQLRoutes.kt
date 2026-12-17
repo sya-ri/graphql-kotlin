@@ -46,8 +46,8 @@ import tools.jackson.module.kotlin.jacksonMapperBuilder
  * [streamingResponse] and [jacksonConfiguration] arguments do not apply to regular JSON responses. Callers that need
  * custom Jackson settings should configure them on their application-level install.
  *
- * Multipart responses use a separate mapper with the plugin settings followed by [jacksonConfiguration].
- * This block may run once per mapper, including when the application handles regular JSON responses.
+ * The multipart mapper applies the plugin settings and then [jacksonConfiguration],
+ * even when the application provides its own `ContentNegotiation` plugin.
  *
  * @param endpoint GraphQL server GET endpoint, defaults to 'graphql'
  * @param streamingResponse Enable streaming response body without keeping it fully in memory. If set to true (default)
@@ -69,8 +69,8 @@ fun Route.graphQLGetRoute(endpoint: String = "graphql", streamingResponse: Boole
  * [jacksonConfiguration] arguments do not apply to regular JSON responses. Callers that need custom Jackson settings
  * should configure them on their application-level install.
  *
- * Multipart responses use a separate mapper with the plugin settings followed by [jacksonConfiguration].
- * This block may run once per mapper, including when the application handles regular JSON responses.
+ * The multipart mapper applies the plugin settings and then [jacksonConfiguration],
+ * even when the application provides its own `ContentNegotiation` plugin.
  *
  * @param endpoint GraphQL server POST endpoint, defaults to 'graphql'
  * @param streamingResponse Enable streaming response body without keeping it fully in memory. If set to true (default)
@@ -89,7 +89,7 @@ private fun Route.graphQLHttpRoute(
 ): Route = route(endpoint, method) {
     val graphQLPlugin = application.plugin(GraphQL)
     val mapper = lazy { jacksonMapperBuilder().apply(graphQLPlugin.incrementalJacksonConfiguration).apply(jacksonConfiguration).build() }
-    if (graphQLPlugin.deferEnabled) {
+    if (graphQLPlugin.deferEnabled && application.pluginOrNull(HttpRequestLifecycle) == null) {
         install(HttpRequestLifecycle) { cancelCallOnClose = true }
     }
     if (application.pluginOrNull(ContentNegotiation) == null) {

@@ -17,6 +17,7 @@
 package com.expediagroup.graphql.server.spring
 
 import com.expediagroup.graphql.server.execution.subscription.DEFAULT_WS_SUBSCRIPTION_CONCURRENCY
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.NestedConfigurationProperty
 
@@ -49,6 +50,11 @@ data class GraphQLConfigurationProperties(
     @NestedConfigurationProperty
     val automaticPersistedQueries: AutomaticPersistedQueriesConfigurationProperties = AutomaticPersistedQueriesConfigurationProperties()
 ) {
+    // Keep the public constructor and copy method compatible with applications built before @defer.
+    @Value("\${graphql.defer.enabled:false}")
+    internal var deferEnabled: Boolean = false
+        private set
+
     /**
      * Apollo Federation configuration properties.
      */

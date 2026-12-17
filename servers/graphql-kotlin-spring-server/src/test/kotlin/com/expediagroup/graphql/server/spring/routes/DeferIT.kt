@@ -79,14 +79,15 @@ class DeferIT {
 
     private val mapper = jacksonObjectMapper()
 
-    private fun request(accept: String, field: String = "slow"): HttpURLConnection {
+    private fun request(accept: String, field: String = "slow", batch: Boolean = false): HttpURLConnection {
         val connection = URI("http://127.0.0.1:$port/graphql").toURL().openConnection() as HttpURLConnection
         connection.readTimeout = 10000
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json")
         connection.setRequestProperty("Accept", accept)
         connection.outputStream.use {
-            it.write("""{"query":"{ fast ... @defer { $field } }"}""".toByteArray())
+            val operation = """{"query":"{ fast ... @defer { $field } }"}"""
+            it.write((if (batch) "[$operation]" else operation).toByteArray())
         }
         return connection
     }
@@ -97,6 +98,7 @@ class DeferIT {
         assertEquals(200, connection.responseCode)
         assertTrue(connection.contentType.startsWith("multipart/mixed"))
         assertTrue(connection.contentType.contains("boundary=graphql"))
+        assertTrue(connection.contentType.contains("deferSpec=20220824", ignoreCase = true))
         connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
             fun readPart(): JsonNode {
                 assertEquals("Content-Type: application/json; charset=utf-8", reader.readLine())
@@ -128,6 +130,16 @@ class DeferIT {
         assertTrue(fallback.contentType.startsWith("application/json"))
         fallback.inputStream.use { assertEquals("東京", mapper.readTree(it).at("/data/other").asString()) }
         assertEquals(406, request("multipart/mixed; incrementalSpec=v0.2", "other: fast").responseCode)
+    }
+
+    @Test
+    fun `a batch requires an acceptable JSON representation`() {
+        val accept = "multipart/mixed; deferSpec=20220824"
+        val batch = request("$accept, application/json", "other: fast", batch = true)
+        assertEquals(200, batch.responseCode)
+        assertTrue(batch.contentType.startsWith("application/json"))
+        batch.inputStream.use { assertEquals("東京", mapper.readTree(it).at("/0/data/other").asString()) }
+        assertEquals(406, request(accept, "other: fast", batch = true).responseCode)
     }
 
     @Test
