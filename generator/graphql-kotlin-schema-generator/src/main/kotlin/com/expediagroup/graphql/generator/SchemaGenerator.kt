@@ -16,6 +16,8 @@
 
 package com.expediagroup.graphql.generator
 
+import graphql.Directives
+import graphql.schema.FieldCoordinates
 import com.expediagroup.graphql.generator.internal.extensions.getGraphQLDescription
 import com.expediagroup.graphql.generator.internal.extensions.getKClass
 import com.expediagroup.graphql.generator.internal.state.AdditionalType
@@ -55,6 +57,7 @@ open class SchemaGenerator(internal val config: SchemaGeneratorConfig) : Closeab
     /**
      * Generate a schema given a list of objects to parse for the queries, mutations, and subscriptions.
      */
+    @OptIn(ExperimentalDefer::class)
     open fun generateSchema(
         queries: List<TopLevelObject>,
         mutations: List<TopLevelObject> = emptyList(),
@@ -68,6 +71,18 @@ open class SchemaGenerator(internal val config: SchemaGeneratorConfig) : Closeab
 
         if (!config.introspectionEnabled) {
             codeRegistry.fieldVisibility(NoIntrospectionGraphqlFieldVisibility.NO_INTROSPECTION_FIELD_VISIBILITY)
+        }
+
+        // GraphQL Java always installs @defer, even after clearDirectives().
+        if (config.deferEnabled) {
+            val defer = Directives.DeferDirective
+            directives[defer.name] = defer.transform { builder ->
+                builder.definition(requireNotNull(defer.definition).transform { it.additionalData(DEFER_ENABLED, "true") })
+            }
+        } else {
+            codeRegistry.dataFetcherIfAbsent(FieldCoordinates.coordinates("__Schema", "directives")) { environment ->
+                environment.graphQLSchema.directives.filterNot { it.name == Directives.DeferDirective.name }
+            }
         }
 
         return config.hooks.willBuildSchema(queries, mutations, subscriptions, additionalTypes, additionalInputTypes, schemaObject)

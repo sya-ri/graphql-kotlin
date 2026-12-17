@@ -37,7 +37,23 @@ open class SchemaGeneratorConfig(
     open val additionalTypes: Set<GraphQLNamedType> = emptySet(),
     open val typeResolver: GraphQLTypeResolver = ClasspathTypeResolver(ClassScanner(supportedPackages))
 ) : Closeable {
+    /**
+     * Advertise experimental @defer support in introspection and SDL. Requires an incremental transport.
+     */
+    @ExperimentalDefer
+    var deferEnabled: Boolean = false
+
     override fun close() {
         typeResolver.close()
     }
 }
+
+/**
+ * Incremental delivery follows a draft specification and may change in a minor release.
+ */
+@RequiresOptIn(message = "Experimental @defer support may change in a minor release.", level = RequiresOptIn.Level.WARNING)
+@Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY)
+annotation class ExperimentalDefer
+
+internal const val DEFER_ENABLED = "deferEnabled"

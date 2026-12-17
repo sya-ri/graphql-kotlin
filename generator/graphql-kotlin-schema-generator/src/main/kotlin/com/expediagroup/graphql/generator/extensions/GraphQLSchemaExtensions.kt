@@ -16,6 +16,7 @@
 
 package com.expediagroup.graphql.generator.extensions
 
+import com.expediagroup.graphql.generator.DEFER_ENABLED
 import com.expediagroup.graphql.generator.semantic.semanticIntrospectionFilter
 import graphql.Directives
 import graphql.schema.GraphQLSchema
@@ -51,7 +52,7 @@ fun GraphQLSchema.print(
             .includeDirectives(includeDirectives)
             .includeDirectives(
                 includeDirectivesFilter.and { directiveName ->
-                    directiveName != Directives.DeferDirective.name
+                    directiveName != Directives.DeferDirective.name || getDirective(directiveName)?.definition?.additionalData?.get(DEFER_ENABLED) == "true"
                 }
             )
             .includeDirectiveDefinitions(includeDirectiveDefinitions)

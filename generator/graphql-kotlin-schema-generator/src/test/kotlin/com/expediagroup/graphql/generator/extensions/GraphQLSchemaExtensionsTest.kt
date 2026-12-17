@@ -16,6 +16,8 @@
 
 package com.expediagroup.graphql.generator.extensions
 
+import com.expediagroup.graphql.generator.ExperimentalDefer
+import graphql.GraphQL
 import com.expediagroup.graphql.generator.TopLevelObject
 import com.expediagroup.graphql.generator.annotations.GraphQLDescription
 import com.expediagroup.graphql.generator.annotations.GraphQLDirective
@@ -33,6 +35,22 @@ import kotlin.test.assertEquals
 
 @Suppress("Detekt.TrailingWhitespace", "Detekt.FunctionOnlyReturningConstant", "Detekt.UseDataClass", "Detekt.UnusedPrivateMember")
 class GraphQLSchemaExtensionsTest {
+
+    @Test
+    @OptIn(ExperimentalDefer::class)
+    fun `defer is advertised only with an incremental transport`() {
+        listOf(false, true).forEach { enabled ->
+            val config = testSchemaConfig().apply { deferEnabled = enabled }
+            val schema = toSchema(config, listOf(TopLevelObject(SimpleQuery())))
+            val result = GraphQL.newGraphQL(schema).build().execute("{ __schema { directives { name } } }")
+            assertEquals(emptyList(), result.errors)
+            val data = result.getData<Map<String, Map<String, List<Map<String, String>>>>>()
+            val directives = requireNotNull(data).getValue("__schema").getValue("directives")
+            assertEquals(enabled, directives.any { it["name"] == "defer" })
+            assertEquals(enabled, schema.print().contains("directive @defer("))
+            assertEquals(false, schema.print(includeDirectivesFilter = { it != "defer" }).contains("@defer"))
+        }
+    }
 
     class SimpleQuery {
         fun basic(msg: String) = msg

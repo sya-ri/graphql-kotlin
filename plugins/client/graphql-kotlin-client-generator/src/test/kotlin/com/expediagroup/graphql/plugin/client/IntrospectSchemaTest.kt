@@ -41,6 +41,18 @@ import kotlin.test.assertTrue
 
 class IntrospectSchemaTest {
 
+    @Test
+    fun `retain defer when advertised by the endpoint`() {
+        val response = requireNotNull(javaClass.getResource("/introspectionResult.json")).readText()
+            .replace("\"directives\": [", "\"directives\": [{\"name\":\"defer\"},")
+        WireMock.stubFor(
+            WireMock.post("/graphql").willReturn(
+                WireMock.aResponse().withHeader("Content-Type", "application/json").withBody(response)
+            )
+        )
+        assertTrue(introspectSchema("${wireMockServer.baseUrl()}/graphql").contains("directive @defer("))
+    }
+
     @BeforeEach
     fun setUp() {
         WireMock.reset()
