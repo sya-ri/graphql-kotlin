@@ -16,6 +16,9 @@
 
 package com.expediagroup.graphql.server.execution
 
+import com.expediagroup.graphql.apq.cache.DefaultAutomaticPersistedQueriesCache
+import com.expediagroup.graphql.apq.extensions.getQueryId
+import com.expediagroup.graphql.apq.provider.AutomaticPersistedQueriesProvider
 import com.expediagroup.graphql.dataloader.KotlinDataLoader
 import com.expediagroup.graphql.dataloader.KotlinDataLoaderRegistryFactory
 import com.expediagroup.graphql.generator.ExperimentalDefer
@@ -24,6 +27,7 @@ import com.expediagroup.graphql.generator.TopLevelObject
 import com.expediagroup.graphql.generator.toSchema
 import com.expediagroup.graphql.server.extensions.getValueFromDataLoader
 import com.expediagroup.graphql.server.types.GraphQLRequest
+import com.expediagroup.graphql.server.types.GraphQLResponse
 import graphql.ExecutionInput
 import graphql.ExecutionResult
 import graphql.GraphQL
@@ -51,6 +55,7 @@ import java.util.concurrent.CompletableFuture
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalDefer::class)
@@ -117,6 +122,23 @@ class IncrementalExecutionTest {
             GraphQLRequestHandler(graphQL).executeIncrementally(GraphQLRequest("{ ... @defer { items { id } } }")).toList().single()
         }
         assertTrue(result.containsKey("errors"))
+    }
+
+    @Test
+    fun `a cached document can be executed with and without incremental delivery`() = runBlocking {
+        val engine = GraphQL.newGraphQL(schema)
+            .preparsedDocumentProvider(AutomaticPersistedQueriesProvider(DefaultAutomaticPersistedQueriesCache()))
+            .build()
+        val handler = GraphQLRequestHandler(engine)
+        val document = "{ ... @defer { items { id } } }"
+        val hash = ExecutionInput.newExecutionInput(document).build().getQueryId()
+        val persisted = GraphQLRequest(extensions = mapOf("persistedQuery" to mapOf("version" to 1, "sha256Hash" to hash)))
+        assertTrue(handler.executeIncrementally(persisted).toList().single().containsKey("errors"))
+        val regular = handler.executeRequest(persisted.copy(query = document)) as GraphQLResponse<*>
+        assertNull(regular.errors)
+        val parts = handler.executeIncrementally(persisted).toList()
+        assertEquals(listOf(true, false), parts.map { it["hasNext"] })
+        assertEquals(regular.data, parts.last().patch()["data"])
     }
 
     @Test
