@@ -45,6 +45,7 @@ import reactor.core.publisher.Mono
  * Can handle requests over GET or POST as per the following guidelines:
  * https://graphql.org/learn/serving-over-http/
  */
+@OptIn(ExperimentalDefer::class)
 @Configuration
 @Import(GraphQLSchemaConfiguration::class)
 class GraphQLRoutesConfiguration(
@@ -52,58 +53,64 @@ class GraphQLRoutesConfiguration(
     private val graphQLServer: SpringGraphQLServer
 ) {
 
-    @OptIn(ExperimentalDefer::class)
     @Bean
     fun graphQLRoutes() = coRouter {
-        require(!config.deferEnabled || (!config.batching.enabled && !config.federation.enabled)) {
-            "Experimental @defer requires a non-federated schema and automatic DataLoader dispatch"
-        }
-        // Overrides and proxies may enforce request policies only on the standard execution path.
-        require(!config.deferEnabled || (graphQLServer.javaClass == SpringGraphQLServer::class.java && graphQLServer.usesDefaultRequestHandler)) {
-            "Experimental @defer requires the default SpringGraphQLServer and GraphQLRequestHandler"
-        }
         val isEndpointRequest = POST(config.endpoint) or GET(config.endpoint)
         val isNotWebSocketRequest = headers { isWebSocketHeaders(it) }.not()
+        val graphQLRequest = isEndpointRequest and isNotWebSocketRequest
 
-        (isEndpointRequest and isNotWebSocketRequest).invoke route@{ serverRequest ->
+        if (config.deferEnabled) {
+            require(!config.batching.enabled && !config.federation.enabled) {
+                "Experimental @defer requires a non-federated schema and automatic DataLoader dispatch"
+            }
+            // Overrides and proxies may enforce request policies only on the standard execution path.
+            require(graphQLServer.javaClass == SpringGraphQLServer::class.java && graphQLServer.usesDefaultRequestHandler) {
+                "Experimental @defer requires the default SpringGraphQLServer and GraphQLRequestHandler"
+            }
+            graphQLRequest.invoke(::executeHttp)
+            return@coRouter
+        }
+
+        graphQLRequest.invoke { serverRequest ->
             try {
-                val accepted = serverRequest.headers().accept()
-                if (config.deferEnabled) {
-                    val ranges = accepted.map { media ->
-                        "${media.type}/${media.subtype}" to media.parameters.mapValues { it.value.removeSurrounding("\"") }
-                    }
-                    return@route when (val delivery = graphQLServer.executeHttp(serverRequest, ranges, supportsGraphQLJson = true)) {
-                        null -> badRequest().buildAndAwait()
-                        IncrementalDelivery.NotAcceptable -> status(HttpStatus.NOT_ACCEPTABLE).buildAndAwait()
-                        is IncrementalDelivery.Multipart -> multipart(delivery)
-                        is IncrementalDelivery.Json -> {
-                            val type = if (delivery.useGraphQLResponseMediaType) {
-                                MediaType.APPLICATION_GRAPHQL_RESPONSE
-                            } else {
-                                MediaType.APPLICATION_JSON
-                            }
-                            ok().varyBy(HttpHeaders.ACCEPT).contentType(type).bodyValueAndAwait(delivery.response)
-                        }
-                    }
-                }
-                val acceptMediaType = accepted.find { it != MediaType.ALL && it.includes(MediaType.APPLICATION_GRAPHQL_RESPONSE) }
+                val graphQLResponse = graphQLServer.execute(serverRequest)
+                val acceptMediaType = serverRequest
+                    .headers()
+                    .accept()
+                    .find { it != MediaType.ALL && it.includes(MediaType.APPLICATION_GRAPHQL_RESPONSE) }
                     ?.let { MediaType.APPLICATION_GRAPHQL_RESPONSE }
                     ?: MediaType.APPLICATION_JSON
-                val graphQLResponse = graphQLServer.execute(serverRequest)
                 if (graphQLResponse != null) {
                     ok().contentType(acceptMediaType).bodyValueAndAwait(graphQLResponse)
                 } else {
                     badRequest().buildAndAwait()
                 }
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Exception) {
                 badRequest().buildAndAwait()
             }
         }
     }
 
-    @OptIn(ExperimentalDefer::class)
+    private suspend fun executeHttp(request: ServerRequest): ServerResponse =
+        try {
+            val ranges = request.headers().accept().map { media ->
+                "${media.type}/${media.subtype}" to media.parameters.mapValues { it.value.removeSurrounding("\"") }
+            }
+            when (val delivery = graphQLServer.executeHttp(request, ranges, supportsGraphQLJson = true)) {
+                null -> ServerResponse.badRequest().buildAndAwait()
+                IncrementalDelivery.NotAcceptable -> ServerResponse.status(HttpStatus.NOT_ACCEPTABLE).buildAndAwait()
+                is IncrementalDelivery.Multipart -> multipart(delivery)
+                is IncrementalDelivery.Json -> {
+                    val type = if (delivery.useGraphQLResponseMediaType) MediaType.APPLICATION_GRAPHQL_RESPONSE else MediaType.APPLICATION_JSON
+                    ServerResponse.ok().varyBy(HttpHeaders.ACCEPT).contentType(type).bodyValueAndAwait(delivery.response)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ServerResponse.badRequest().buildAndAwait()
+        }
+
     private suspend fun multipart(delivery: IncrementalDelivery.Multipart): ServerResponse =
         ServerResponse.ok()
             .varyBy(HttpHeaders.ACCEPT)
