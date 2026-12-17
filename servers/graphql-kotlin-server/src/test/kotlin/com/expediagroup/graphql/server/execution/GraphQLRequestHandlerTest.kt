@@ -19,6 +19,7 @@ package com.expediagroup.graphql.server.execution
 import com.expediagroup.graphql.dataloader.KotlinDataLoader
 import com.expediagroup.graphql.dataloader.KotlinDataLoaderRegistryFactory
 import com.expediagroup.graphql.dataloader.instrumentation.syncexhaustion.GraphQLSyncExecutionExhaustedDataLoaderDispatcher
+import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.generator.SchemaGeneratorConfig
 import com.expediagroup.graphql.generator.TopLevelObject
 import com.expediagroup.graphql.generator.execution.FlowSubscriptionExecutionStrategy
@@ -41,19 +42,21 @@ import graphql.schema.DataFetchingEnvironment
 import graphql.schema.GraphQLSchema
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import org.dataloader.DataLoader
+import org.dataloader.DataLoaderFactory
+import org.junit.jupiter.api.Test
 import java.util.concurrent.CompletableFuture
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.runBlocking
-import org.dataloader.DataLoader
-import org.dataloader.DataLoaderFactory
-import org.junit.jupiter.api.Test
 
 class GraphQLRequestHandlerTest {
 
@@ -326,6 +329,26 @@ class GraphQLRequestHandlerTest {
                 assertNull(response.responses[0].extensions)
             }
         }
+    }
+
+    @Test
+    @OptIn(ExperimentalDefer::class)
+    fun `reject a subscription over incremental HTTP`() = runBlocking {
+        val request = GraphQLRequest("""subscription { users(name: "Jane Doe") { name } }""")
+        val result = graphQLRequestHandler.executeIncrementally(request).single()
+        assertNotNull(result["errors"])
+        assertNull(result["data"])
+    }
+
+    @Test
+    @OptIn(ExperimentalDefer::class)
+    fun `defer fields in a mutation result`() = runBlocking {
+        val request = GraphQLRequest("""mutation { addUser(name: "Jane Doe") { id ... @defer { name } } }""")
+        val parts = graphQLRequestHandler.executeIncrementally(request).toList()
+        assertEquals(listOf(true, false), parts.map { it["hasNext"] })
+        val patch = (parts.last()["incremental"] as List<*>).single() as Map<*, *>
+        assertEquals(listOf("addUser"), patch["path"])
+        assertEquals(mapOf("name" to "Jane Doe"), patch["data"])
     }
 
     @Test

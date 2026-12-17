@@ -61,6 +61,7 @@ import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.supervisorScope
 import org.dataloader.DataLoaderRegistry
 import org.dataloader.instrumentation.DataLoaderInstrumentation
+import org.reactivestreams.Publisher
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -91,7 +92,7 @@ open class GraphQLRequestHandler(
         graphQLRequest: GraphQLServerRequest,
         graphQLContext: GraphQLContext = GraphQLContext.getDefault()
     ): GraphQLServerResponse {
-        // A single GraphQLResponse cannot carry deferred payloads.
+        // Only the incremental transport can deliver results after the initial response.
         graphQLContext.put(ExperimentalApi.ENABLE_INCREMENTAL_SUPPORT, false)
         return when (graphQLRequest) {
             is GraphQLRequest -> {
@@ -146,6 +147,11 @@ open class GraphQLRequestHandler(
                 throw exception
             } catch (exception: Exception) {
                 emit(mapOf("errors" to listOf(exception.toGraphQLError().toSpecification())))
+                return@flow
+            }
+            val data = result.getData<Any>()
+            if (data is Flow<*> || data is Publisher<*>) {
+                emit(mapOf("errors" to listOf(mapOf("message" to "Use WebSocket transport for subscriptions"))))
                 return@flow
             }
             emit(result.toSpecification())

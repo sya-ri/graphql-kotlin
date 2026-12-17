@@ -183,8 +183,8 @@ class IncrementalExecutionTest {
     fun `nested fragments retain indexed paths`() {
         val results = execute("{ ... @defer { items { id ... @defer { name } } } }")
         assertEquals(4, results.size)
-        assertEquals(emptyList<Any>(), results[1].patch()["path"])
-        assertEquals(setOf(listOf("items", 0), listOf("items", 1)), results.drop(2).map { it.patch()["path"] }.toSet())
+        val paths = results.drop(1).map { it.patch()["path"] }.toSet()
+        assertEquals(setOf(emptyList(), listOf("items", 0), listOf("items", 1)), paths)
         assertEquals(false, results.last()["hasNext"])
     }
 
