@@ -1,4 +1,4 @@
-package com.expediagroup.graphql.generated.deferred
+package com.expediagroup.graphql.generated.includeskipdirectivesquery
 
 import com.expediagroup.graphql.client.Generated
 import com.fasterxml.jackson.`annotation`.JsonProperty
@@ -10,10 +10,10 @@ import kotlin.String
  * This is final line of the description.
  */
 @Generated
-public data class ComplexObject2(
+public data class ComplexObject(
   /**
    * Some object name
    */
   @get:JsonProperty(value = "name")
-  public val name: String? = null,
+  public val name: String,
 )

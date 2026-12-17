@@ -3,6 +3,8 @@ package com.expediagroup.graphql.generated
 import com.expediagroup.graphql.client.Generated
 import com.expediagroup.graphql.client.types.GraphQLClientRequest
 import com.expediagroup.graphql.generated.enums.CustomEnum
+import com.expediagroup.graphql.generated.includeskipdirectivesquery.ComplexObject
+import com.expediagroup.graphql.generated.includeskipdirectivesquery.ComplexObject2
 import com.expediagroup.graphql.generated.includeskipdirectivesquery.ScalarWrapper
 import com.fasterxml.jackson.`annotation`.JsonProperty
 import kotlin.Boolean
@@ -10,7 +12,7 @@ import kotlin.String
 import kotlin.reflect.KClass
 
 public const val INCLUDE_SKIP_DIRECTIVES_QUERY: String =
-    "query IncludeSkipDirectivesQuery(${'$'}includeCondition: Boolean!, ${'$'}skipCondition: Boolean!) {\n  enumQuery @include(if: ${'$'}includeCondition)\n  scalarQuery @skip(if: ${'$'}skipCondition) {\n    count\n  }\n}"
+    "query IncludeSkipDirectivesQuery(${'$'}includeCondition: Boolean!, ${'$'}skipCondition: Boolean!) {\n  required: complexObjectQuery { name }\n  optional: complexObjectQuery { name @include(if: ${'$'}includeCondition) }\n  enumQuery @include(if: ${'$'}includeCondition)\n  scalarQuery @skip(if: ${'$'}skipCondition) {\n    count\n  }\n}"
 
 @Generated
 public class IncludeSkipDirectivesQuery(
@@ -33,6 +35,16 @@ public class IncludeSkipDirectivesQuery(
 
   @Generated
   public data class Result(
+    /**
+     * Query returning an object that references another object
+     */
+    @get:JsonProperty(value = "required")
+    public val required: ComplexObject,
+    /**
+     * Query returning an object that references another object
+     */
+    @get:JsonProperty(value = "optional")
+    public val optional: ComplexObject2,
     /**
      * Query that returns enum value
      */

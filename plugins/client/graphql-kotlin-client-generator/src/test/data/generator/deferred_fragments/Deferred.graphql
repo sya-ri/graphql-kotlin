@@ -1,6 +1,4 @@
 query Deferred {
-  required: complexObjectQuery { name }
-  optional: complexObjectQuery { ... on ComplexObject @defer { name @include(if: false) } }
   interfaceQuery {
     __typename
     ... @defer { id }
@@ -11,7 +9,7 @@ query Deferred {
     complexObjectQuery {
       ...Identity
       details { id }
-      ... @defer { id name }
+      ... on ComplexObject @defer { id name }
       ...Details @defer
     }
   }
