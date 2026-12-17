@@ -21,7 +21,6 @@ import com.expediagroup.graphql.plugin.client.generator.GraphQLClientGeneratorCo
 import com.expediagroup.graphql.plugin.client.generator.GraphQLSerializer
 import com.expediagroup.graphql.plugin.client.generator.exceptions.InvalidFragmentException
 import com.expediagroup.graphql.plugin.client.generator.exceptions.MissingTypeNameException
-import com.expediagroup.graphql.plugin.client.generator.extensions.expandDeferredFragments
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.squareup.kotlinpoet.AnnotationSpec
@@ -96,7 +95,7 @@ internal fun generateInterfaceTypeSpec(
 
     // interface fields
     namedFragments[interfaceName]?.forEach {
-        selections.addAll(it.selectionSet.expandDeferredFragments(context, interfaceName).selections)
+        selections.addAll(it.selectionSet.selections)
     }
     val superSelectionSet = SelectionSet.newSelectionSet(selections).build()
 
@@ -119,16 +118,16 @@ internal fun generateInterfaceTypeSpec(
     // - named fragment selections
     // - inline fragment selections
     val implementationSelections: MutableMap<String, MutableList<Selection<*>>> = namedFragments.filterKeys { it != interfaceName }
-        .mapValues { (typeName, fragmentsOnImplementation) ->
+        .mapValues { (_, fragmentsOnImplementation) ->
             val fragmentSelections = superSelectionSet.selections.toMutableList()
-            fragmentsOnImplementation.flatMapTo(fragmentSelections) { it.selectionSet.expandDeferredFragments(context, typeName).selections }
+            fragmentsOnImplementation.flatMapTo(fragmentSelections) { it.selectionSet.selections }
         }.toMutableMap()
 
     selectionSet.getSelectionsOfType(InlineFragment::class.java).forEach { fragment ->
         val typeConditionName = checkNotNull(checkNotNull(fragment.typeCondition).name)
         implementationSelections
             .computeIfAbsent(typeConditionName) { superSelectionSet.selections.toMutableList() }
-            .addAll(fragment.selectionSet.expandDeferredFragments(context, typeConditionName).selections)
+            .addAll(fragment.selectionSet.selections)
     }
 
     // log warning if not all implementations are selected

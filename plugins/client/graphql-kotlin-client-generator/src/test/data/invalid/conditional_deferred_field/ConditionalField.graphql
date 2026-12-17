@@ -1,0 +1,6 @@
+query ConditionalField($includeName: Boolean!) {
+  complexObjectQuery {
+    name @include(if: $includeName)
+    ... @defer { name }
+  }
+}

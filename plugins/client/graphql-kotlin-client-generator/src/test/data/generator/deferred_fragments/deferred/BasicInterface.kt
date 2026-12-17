@@ -20,9 +20,9 @@ import kotlin.Int
   defaultImpl = DefaultBasicInterfaceImplementation::class,
 )
 @JsonSubTypes(value = [com.fasterxml.jackson.annotation.JsonSubTypes.Type(value =
-    SecondInterfaceImplementation::class,
-    name="SecondInterfaceImplementation"),com.fasterxml.jackson.annotation.JsonSubTypes.Type(value =
-    FirstInterfaceImplementation::class, name="FirstInterfaceImplementation")])
+    FirstInterfaceImplementation::class,
+    name="FirstInterfaceImplementation"),com.fasterxml.jackson.annotation.JsonSubTypes.Type(value =
+    SecondInterfaceImplementation::class, name="SecondInterfaceImplementation")])
 public interface BasicInterface {
   /**
    * Unique identifier of an interface
@@ -30,23 +30,6 @@ public interface BasicInterface {
   @get:JsonProperty(value = "id")
   public val id: Int
 }
-
-/**
- * Example interface implementation where value is a float
- */
-@Generated
-public data class SecondInterfaceImplementation(
-  /**
-   * Unique identifier of the second implementation
-   */
-  @get:JsonProperty(value = "id")
-  override val id: Int,
-  /**
-   * Custom field float value
-   */
-  @get:JsonProperty(value = "floatValue")
-  public val floatValue: Double,
-) : BasicInterface
 
 /**
  * Example interface implementation where value is an integer
@@ -63,6 +46,23 @@ public data class FirstInterfaceImplementation(
    */
   @get:JsonProperty(value = "intValue")
   public val intValue: Int,
+) : BasicInterface
+
+/**
+ * Example interface implementation where value is a float
+ */
+@Generated
+public data class SecondInterfaceImplementation(
+  /**
+   * Unique identifier of the second implementation
+   */
+  @get:JsonProperty(value = "id")
+  override val id: Int,
+  /**
+   * Custom field float value
+   */
+  @get:JsonProperty(value = "floatValue")
+  public val floatValue: Double,
 ) : BasicInterface
 
 /**

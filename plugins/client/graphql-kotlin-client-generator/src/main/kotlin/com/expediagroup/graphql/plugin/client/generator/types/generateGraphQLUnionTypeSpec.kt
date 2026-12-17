@@ -18,7 +18,6 @@ package com.expediagroup.graphql.plugin.client.generator.types
 
 import com.expediagroup.graphql.plugin.client.generator.GraphQLClientGeneratorContext
 import com.expediagroup.graphql.plugin.client.generator.exceptions.InvalidSelectionSetException
-import com.expediagroup.graphql.plugin.client.generator.extensions.expandDeferredFragments
 import com.squareup.kotlinpoet.TypeSpec
 import graphql.language.SelectionSet
 import graphql.language.TypeName
@@ -47,7 +46,7 @@ internal fun generateGraphQLUnionTypeSpec(
         context = context,
         interfaceName = unionName,
         kdoc = unionDefinition.description?.content,
-        selectionSet = selectionSet.expandDeferredFragments(context, checkNotNull(unionDefinition.name)),
+        selectionSet = selectionSet,
         implementations = unionImplementations
     )
 }
