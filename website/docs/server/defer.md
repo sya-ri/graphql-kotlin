@@ -117,19 +117,39 @@ client.executeIncrementally(request).collect { payload ->
 ```
 
 The callbacks above are application code. Each collection sends a full POST using the configured request serializer.
+This API does not perform the automatic persisted query handshake. The server can execute an already cached document
+with either representation. The Spring WebClient continues to use the single-response API.
 The client exposes `JsonObject` values so a missing key is distinct from an explicit `JsonNull`.
 A non-null field in a generated model can be missing until its patch arrives. Keep the generated type unchanged and
 decode it only after assembling complete data. The client does not merge patches automatically.
+The generator combines overlapping fields from deferred fragments in the complete result type.
+Avoid mixing deferred fragments and fragments with `@skip` or `@include` in one selection set.
+The generator rejects these combinations and repeated conditional fields it cannot merge safely. Use `@defer(if: ...)` when a condition controls delivery timing.
 Follow each `path` from the root, using response names and zero-based list indexes. Merge the patch's fields at that location.
 A label may occur under multiple list entries. Do not use a label alone as a cache key.
 Use unique literal labels in queries. Use `@defer` only in queries and do not depend on complete draft validation. GraphQL Java 26.1 can accept repeated labels and variables as labels.
+
+## Limit the amount of deferred work
+
+Enforce pagination in resolvers and limit how many fragments a query can expand across nested lists.
+GraphQL Java 26.1 can queue completed patches even when the consumer requests one at a time.
+Its recursive processing of large numbers of synchronously completed fragments can exhaust the JVM stack
+and leave the publisher without a terminal signal. The threshold depends on the JVM and the query.
+
+Set a request deadline at the client or gateway. For example, wrap the entire collection in a timeout
+appropriate for the operation. Treat a timeout as an incomplete response.
+
+```kotlin
+withTimeout(30_000) {
+    client.executeIncrementally(request).collect { payload -> handlePayload(payload) }
+}
+```
 
 ## Errors and operations
 
 - Inspect both initial and patch-level `errors`. A non-null violation can yield a patch with `data: null`.
   Preserve the error path. Never treat a missing closing boundary or a failed publisher as a successful completion.
 - Cancel collection to stop the subscription and request-scoped Kotlin work. Cancellation is cooperative.
-  Already running external futures may continue. The adapters flush each part individually. GraphQL Java can still
-  queue completed patches for a slow consumer. Bound query complexity and list sizes.
+  Already running external futures may continue. The adapters flush each part individually.
 - Disable response buffering in reverse proxies and load balancers. Check compression settings and idle timeouts.
   Verify with `curl --no-buffer` through the deployed route, including any gateway.
