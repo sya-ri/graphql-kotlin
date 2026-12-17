@@ -51,3 +51,17 @@ query {
 
 You can also query the `longThatNeverComes` field from several of the types. This will throw and exception,
 allow you to see how the `ExecutionStrategy` handles throw exceptions in different levels of the query.
+
+#### Experimental incremental delivery
+
+Start the example with `GRAPHQL_DEFER_ENABLED=true ./gradlew ktor-server:run` from the examples directory.
+Use a client that reads multipart responses as they arrive.
+
+```bash
+curl --no-buffer http://localhost:8080/graphql \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: multipart/mixed; deferSpec=20220824, application/json' \
+  -d '{"query":"{ __typename ... @defer { hello } }"}'
+```
+
+The initial part contains `__typename`. The patch adds `hello` at the root path `[]`.
