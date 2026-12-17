@@ -16,6 +16,19 @@
 
 package com.expediagroup.graphql.client.ktor
 
+import java.io.IOException
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.writeFully
+import io.ktor.http.ContentType
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.coroutines.yield
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.jsonObject
@@ -106,15 +119,100 @@ class GraphQLKtorClientTest {
             val flow = client.executeIncrementally(HelloWorldQuery())
             val json = """{"data":{"helloWorld":"hello"}}"""
             stubDelivery("application/json", json)
-            assertEquals(Json.parseToJsonElement(json), runBlocking { flow.first() })
+            val single = runBlocking { flow.onEach { yield() }.toList().single() }
+            assertEquals(Json.parseToJsonElement(json), single)
             stubDelivery(incrementalType, firstPart + "Content-Type: application/json\r\n\r\n$json\r\n")
             runBlocking { flow.first() }
-            assertFailsWith<EOFException> { runBlocking { flow.toList() } }
+            assertFailsWith<IOException> { runBlocking { flow.toList() } }
             for (type in listOf("multipart/mixed; incrementalSpec=v0.2", "multipart/mixed; deferSpec=20220824")) {
                 stubDelivery(type, firstPart)
                 assertFailsWith<IllegalArgumentException> { runBlocking { flow.toList() } }
             }
         }
+    }
+
+    @Test
+    fun `emit the first part while the server is still waiting to send the next`() {
+        val gate = CompletableDeferred<Unit>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/graphql") { exchange ->
+            exchange.requestBody.use { it.readBytes() }
+            exchange.responseHeaders.add("Content-Type", incrementalType)
+            exchange.sendResponseHeaders(200, 0)
+            exchange.responseBody.use { output ->
+                output.write(("\r\n" + firstPart).toByteArray())
+                output.flush()
+                runBlocking { gate.await() }
+                output.write("Content-Type: application/json\r\n\r\n{\"hasNext\":false}\r\n--abc--\r\n".toByteArray())
+            }
+        }
+        server.start()
+        try {
+            val url = URL("http://127.0.0.1:${server.address.port}/graphql")
+            GraphQLKtorClient(url).use { client ->
+                runBlocking {
+                    withTimeout(10000) {
+                        val results = client.executeIncrementally(HelloWorldQuery()).onEach {
+                            if (it["hasNext"].toString() == "true") gate.complete(Unit)
+                        }.toList()
+                        assertEquals(2, results.size)
+                    }
+                }
+            }
+        } finally {
+            gate.complete(Unit)
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `fail malformed parts instead of reporting successful completion`() {
+        val url = URL("${wireMockServer.baseUrl()}/graphql")
+        GraphQLKtorClient(url, serializer = GraphQLClientJacksonSerializer()).use { client ->
+            val results = client.executeIncrementally(HelloWorldQuery())
+            val header = "--abc\r\nContent-Type: application/json\r\n\r\n"
+            val end = "\r\n--abc--\r\n"
+            for (content in listOf(
+                "--other\r\n",
+                "$header{}\r\n--abc-suffix\r\n",
+                "$header{\"hasNext\":true}$end",
+                "$header{\"hasNext\":false}\r\n--abc\r\n",
+                firstPart + "Content-Type: application/json\r\n\r\n{\"data\":{}}$end",
+                "--abc\r\nContent-Type: text/plain\r\n\r\n{}$end"
+            )) {
+                stubDelivery(incrementalType, content)
+                assertFailsWith<IllegalArgumentException> { runBlocking { results.toList() } }
+            }
+            stubDelivery(incrementalType, "--abc\r\n")
+            assertFailsWith<EOFException> { runBlocking { results.toList() } }
+            WireMock.stubFor(WireMock.post("/graphql").willReturn(WireMock.aResponse().withBody("{}")))
+            assertFailsWith<IllegalArgumentException> { runBlocking { results.toList() } }
+            stubDelivery(incrementalType.replace("abc", "\" \""), header)
+            assertFailsWith<IllegalArgumentException> { runBlocking { results.toList() } }
+            stubDelivery(incrementalType.replace("abc", "a".repeat(71)), header)
+            assertFailsWith<IllegalArgumentException> { runBlocking { results.toList() } }
+            stubDelivery("text/plain", "not JSON")
+            assertFailsWith<IllegalStateException> { runBlocking { results.toList() } }
+            stubDelivery(incrementalType, "$header{\r\n\"data\":{}\r\n}$end")
+            assertEquals(1, runBlocking { results.toList() }.size)
+        }
+    }
+
+    @Test
+    fun `UTF-8 characters can cross network buffer boundaries`() = runBlocking {
+        val channel = ByteChannel()
+        val json = """{"data":{"helloWorld":"世界"}}"""
+        val bytes = "--abc\r\nContent-Type: application/json\r\n\r\n$json\r\n--abc--\r\n".toByteArray()
+        launch {
+            for (byte in bytes) {
+                channel.writeFully(byteArrayOf(byte))
+                channel.flush()
+                yield()
+            }
+            channel.flushAndClose()
+        }
+        val parts = flow<JsonObject> { readDeferredParts(channel, ContentType.parse(incrementalType)) }
+        assertEquals(Json.parseToJsonElement(json), parts.toList().single())
     }
 
     @BeforeEach

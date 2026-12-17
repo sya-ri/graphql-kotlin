@@ -16,6 +16,16 @@
 
 package com.expediagroup.graphql.client.ktor
 
+import io.ktor.utils.io.writer
+import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.readUntil
+import kotlinx.coroutines.coroutineScope
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.readString
+import io.ktor.http.contentType
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readLineStrict
@@ -28,6 +38,18 @@ import java.io.EOFException
 
 private const val MAX_HEADER_SIZE = 8192L
 private const val MAX_PART_SIZE = 16L * 1024 * 1024
+
+/**
+ * Accept either a complete JSON response or an explicitly versioned multipart response.
+ */
+internal suspend fun FlowCollector<JsonObject>.readResponse(response: HttpResponse) {
+    val type = requireNotNull(response.contentType()) { "Missing response Content-Type" }
+    when {
+        type.match(ContentType.Application.Json) -> emit(Json.parseToJsonElement(response.bodyAsText()).jsonObject)
+        type.match(ContentType.MultiPart.Mixed) -> readDeferredParts(response.bodyAsChannel(), type)
+        else -> error("Unexpected GraphQL content type: $type")
+    }
+}
 
 /**
  * Read through the delimiter of each JSON part before emitting it. Ktor's generic MIME parser
@@ -43,21 +65,27 @@ internal suspend fun FlowCollector<JsonObject>.readDeferredParts(channel: ByteRe
     val first = channel.readLineStrict(MAX_HEADER_SIZE)
     require((if (first == "") channel.readLineStrict(MAX_HEADER_SIZE) else first) == delimiter) { "Invalid opening boundary" }
 
+    val separator = ByteString("\r\n$delimiter".toByteArray())
+    var initial = true
     do {
         channel.readPartHeaders()
-        val body = StringBuilder()
-        var line = channel.readLineStrict(MAX_PART_SIZE)
-        while (line != delimiter && line != "$delimiter--") {
-            if (line == null) throw EOFException("Missing multipart boundary")
-            body.appendLine(line)
-            line = channel.readLineStrict(MAX_PART_SIZE - body.length)
+        // A UTF-8 code point may span multiple network reads. Decode only after finding the boundary.
+        val input = channel
+        val body = coroutineScope {
+            writer {
+                input.readUntil(separator, this.channel, MAX_PART_SIZE)
+                this.channel.flushAndClose()
+            }.channel.readRemaining()
         }
-        val result = Json.parseToJsonElement(body.toString()).jsonObject
-        val more = line == delimiter
-        require(result["hasNext"] == JsonPrimitive(more) || (!more && "hasNext" !in result && "incremental" !in result)) {
+        val suffix = channel.readLineStrict(MAX_HEADER_SIZE)
+        require(suffix == "" || suffix == "--") { "Invalid multipart delimiter" }
+        val more = suffix == ""
+        val result = Json.parseToJsonElement(body.readString()).jsonObject
+        require(result["hasNext"] == JsonPrimitive(more) || (initial && !more && "hasNext" !in result && "incremental" !in result)) {
             "Inconsistent hasNext and multipart boundary"
         }
         emit(result)
+        initial = false
     } while (more)
 }
 
