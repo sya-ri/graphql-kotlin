@@ -37,6 +37,7 @@ import com.github.tomakehurst.wiremock.matching.EqualToPattern
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.ResponseException
 import io.ktor.client.plugins.ServerResponseException
 import io.ktor.client.plugins.logging.DEFAULT
 import io.ktor.client.plugins.logging.LogLevel
@@ -50,8 +51,9 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.toList
@@ -120,8 +122,10 @@ class GraphQLKtorClientTest {
             assertFailsWith<IllegalArgumentException> { flow.single() }
 
             stubDelivery(incrementalType, firstPart + "Content-Type: application/json\r\n\r\n$json\r\n")
-            flow.first()
-            assertFailsWith<IOException> { flow.toList() }
+            assertEquals("true", flow.first()["hasNext"].toString())
+            var received = 0
+            assertFailsWith<IOException> { flow.collect { received++ } }
+            assertEquals(1, received)
             for (type in listOf("multipart/mixed; incrementalSpec=v0.2", "multipart/mixed; deferSpec=20220824")) {
                 stubDelivery(type, firstPart)
                 assertFailsWith<IllegalArgumentException> { flow.toList() }
@@ -130,37 +134,17 @@ class GraphQLKtorClientTest {
     }
 
     @Test
-    fun `emit the first part while the server is still waiting to send the next`() {
-        val gate = CompletableDeferred<Unit>()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/graphql") { exchange ->
-            exchange.requestBody.use { it.readBytes() }
-            exchange.responseHeaders.add("Content-Type", incrementalType)
-            exchange.sendResponseHeaders(200, 0)
-            exchange.responseBody.use { output ->
-                output.write(("\r\n" + firstPart).toByteArray())
-                output.flush()
-                runBlocking { gate.await() }
-                output.write("Content-Type: application/json\r\n\r\n{\"hasNext\":false}\r\n--abc--\r\n".toByteArray())
-            }
-        }
-        server.start()
-        try {
-            val url = URL("http://127.0.0.1:${server.address.port}/graphql")
-            GraphQLKtorClient(url).use { client ->
-                runBlocking {
-                    withTimeout(10000) {
-                        val results = client.executeIncrementally(HelloWorldQuery()).onEach {
-                            if (it["hasNext"].toString() == "true") gate.complete(Unit)
-                        }.toList()
-                        assertEquals(2, results.size)
-                    }
-                }
-            }
-        } finally {
-            gate.complete(Unit)
-            server.stop(0)
-        }
+    fun `emit the first part while the server is still waiting to send the next`() = withPendingResponse(200) { results, gate ->
+        val parts = results.onEach {
+            if (it["hasNext"].toString() == "true") gate.complete(Unit)
+        }.toList()
+        assertEquals(2, parts.size)
+    }
+
+    @Test
+    fun `fail on an HTTP error without waiting for the rest of the body`() = withPendingResponse(503) { results, _ ->
+        val error = assertFailsWith<ResponseException> { results.toList() }
+        assertEquals(503, error.response.status.value)
     }
 
     @Test
@@ -213,7 +197,7 @@ class GraphQLKtorClientTest {
     @Test
     fun `check the byte length of a JSON fallback before decoding it`() = runBlocking<Unit> {
         val json = """{"data":{"helloWorld":"世界"}}""".toByteArray()
-        suspend fun read(bytes: ByteArray, length: Long?) = flow<JsonObject> {
+        suspend fun read(bytes: ByteArray, length: Long?) = channelFlow<JsonObject> {
             readIncrementalResponse(ByteReadChannel(bytes), ContentType.Application.Json, length)
         }.single()
 
@@ -221,6 +205,7 @@ class GraphQLKtorClientTest {
         assertFailsWith<EOFException> { read(json, json.size + 1L) }
         val oversized = json.copyOf(16 * 1024 * 1024 + 1).apply { fill(' '.code.toByte(), json.size) }
         assertFailsWith<IllegalArgumentException> { read(oversized, null) }
+        assertFailsWith<IllegalArgumentException> { read(json, oversized.size.toLong()) }
     }
 
     @Test
@@ -236,7 +221,7 @@ class GraphQLKtorClientTest {
             }
             channel.flushAndClose()
         }
-        val parts = flow<JsonObject> { readIncrementalResponse(channel, ContentType.parse(incrementalType), null) }
+        val parts = channelFlow<JsonObject> { readIncrementalResponse(channel, ContentType.parse(incrementalType), null) }
         assertEquals(Json.parseToJsonElement(json), parts.toList().single())
     }
 
@@ -712,6 +697,36 @@ class GraphQLKtorClientTest {
             runBlocking {
                 client.execute(HelloWorldQuery())
             }
+        }
+    }
+
+    private fun withPendingResponse(status: Int, verify: suspend (Flow<JsonObject>, CompletableDeferred<Unit>) -> Unit) {
+        val gate = CompletableDeferred<Unit>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/graphql") { exchange ->
+            exchange.requestBody.use { it.readBytes() }
+            val initial = ("\r\n" + firstPart).toByteArray()
+            val last = "Content-Type: application/json\r\n\r\n{\"hasNext\":false}\r\n--abc--\r\n".toByteArray()
+            exchange.responseHeaders.add("Content-Type", incrementalType)
+            exchange.sendResponseHeaders(status, initial.size.toLong() + last.size)
+            exchange.responseBody.use { output ->
+                output.write(initial)
+                output.flush()
+                runBlocking { gate.await() }
+                output.write(last)
+            }
+        }
+        server.start()
+        try {
+            val url = URL("http://127.0.0.1:${server.address.port}/graphql")
+            GraphQLKtorClient(url).use { client ->
+                runBlocking {
+                    withTimeout(10000) { verify(client.executeIncrementally(HelloWorldQuery()), gate) }
+                }
+            }
+        } finally {
+            gate.complete(Unit)
+            server.stop(0)
         }
     }
 

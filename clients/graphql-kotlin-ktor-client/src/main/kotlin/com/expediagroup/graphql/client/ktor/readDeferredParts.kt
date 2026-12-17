@@ -24,8 +24,8 @@ import io.ktor.utils.io.readLineStrictTo
 import io.ktor.utils.io.readRemaining
 import io.ktor.utils.io.readUntil
 import io.ktor.utils.io.writer
+import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.readString
 import kotlinx.serialization.json.Json
@@ -40,10 +40,11 @@ private const val MAX_PART_SIZE = 16L * 1024 * 1024
 /**
  * Accept either a complete JSON response or an explicitly versioned multipart response.
  */
-internal suspend fun FlowCollector<JsonObject>.readIncrementalResponse(input: ByteReadChannel, type: ContentType?, contentLength: Long?) {
+internal suspend fun SendChannel<JsonObject>.readIncrementalResponse(input: ByteReadChannel, type: ContentType?, contentLength: Long?) {
     requireNotNull(type) { "Missing response Content-Type" }
     when {
         type.match(ContentType.Application.Json) -> {
+            require(contentLength == null || contentLength <= MAX_PART_SIZE) { "JSON response exceeds $MAX_PART_SIZE bytes" }
             val body = input.readRemaining(MAX_PART_SIZE + 1)
             input.closedCause?.let { throw it }
             require(body.remaining <= MAX_PART_SIZE) { "JSON response exceeds $MAX_PART_SIZE bytes" }
@@ -54,7 +55,7 @@ internal suspend fun FlowCollector<JsonObject>.readIncrementalResponse(input: By
             require("hasNext" !in result || result["hasNext"] == JsonPrimitive(false)) {
                 "A single JSON response cannot have pending results"
             }
-            emit(result)
+            send(result)
         }
         type.match(ContentType.MultiPart.Mixed) -> readDeferredParts(input, type)
         else -> error("Unexpected GraphQL content type: $type")
@@ -65,7 +66,7 @@ internal suspend fun FlowCollector<JsonObject>.readIncrementalResponse(input: By
  * Read through the delimiter of each JSON part before emitting it. Ktor's generic MIME parser
  * accepts EOF in place of a closing boundary, which can hide a truncated GraphQL response.
  */
-private suspend fun FlowCollector<JsonObject>.readDeferredParts(input: ByteReadChannel, type: ContentType) {
+private suspend fun SendChannel<JsonObject>.readDeferredParts(input: ByteReadChannel, type: ContentType) {
     require(type.parameter("incrementalSpec") == null && type.parameter("deferSpec") == "20220824") {
         "Unsupported incremental delivery version"
     }
@@ -89,7 +90,7 @@ private suspend fun FlowCollector<JsonObject>.readDeferredParts(input: ByteReadC
         require(result["hasNext"] == JsonPrimitive(more) || (initial && !more && "hasNext" !in result && "incremental" !in result)) {
             "Inconsistent hasNext and multipart boundary"
         }
-        emit(result)
+        send(result)
         initial = false
     } while (more)
 }

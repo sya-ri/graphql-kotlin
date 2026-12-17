@@ -29,6 +29,7 @@ import com.expediagroup.graphql.client.types.GraphQLClientResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.ResponseException
 import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.accept
@@ -43,8 +44,11 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.content.TextContent
 import io.ktor.http.contentLength
 import io.ktor.http.contentType
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.serialization.json.JsonObject
 import java.io.Closeable
 import java.net.URL
@@ -74,22 +78,31 @@ open class GraphQLKtorClient(
      * Stream the initial result and subsequent `@defer` patches as JSON objects.
      * Each collection sends a full POST request. The caller applies the patches before decoding a generated type.
      * Each JSON response or part is limited to 16 MiB. A truncated response fails the flow
-     * even if earlier parts were delivered.
+     * even if earlier parts were delivered. A non-2xx status throws [ResponseException]
+     * without reading the error body.
      */
     @ExperimentalDeferClient
     fun executeIncrementally(
         request: GraphQLClientRequest<*>,
         requestCustomizer: HttpRequestBuilder.() -> Unit = {}
-    ): Flow<JsonObject> = flow {
+    ): Flow<JsonObject> = channelFlow {
         httpClient.preparePost(url) {
-            expectSuccess = true
             apply(requestCustomizer)
+            // Ktor's default status validation buffers the entire error response.
+            expectSuccess = false
             header(HttpHeaders.Accept, "multipart/mixed; deferSpec=20220824, application/json")
             setBody(TextContent(serializer.serialize(request), ContentType.Application.Json))
         }.execute { response ->
-            readIncrementalResponse(response.bodyAsChannel(), response.contentType(), response.contentLength())
+            try {
+                if (!response.status.isSuccess()) throw ResponseException(response, "")
+                readIncrementalResponse(response.bodyAsChannel(), response.contentType(), response.contentLength())
+            } catch (cause: Throwable) {
+                // Otherwise Ktor can wait for the rest of the body during cleanup.
+                response.cancel("Failed to read incremental response", cause)
+                close(cause)
+            }
         }
-    }
+    }.buffer(0)
 
     override suspend fun <T : Any> execute(request: GraphQLClientRequest<T>, requestCustomizer: HttpRequestBuilder.() -> Unit): GraphQLClientResponse<T> {
         return if (automaticPersistedQueriesSettings.enabled) {
