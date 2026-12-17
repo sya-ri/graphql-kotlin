@@ -16,26 +16,14 @@
 
 package com.expediagroup.graphql.server.execution
 
-import graphql.ExecutionInput
-import graphql.execution.instrumentation.tracing.TracingInstrumentation
-import com.expediagroup.graphql.generator.ExperimentalDefer
-import com.expediagroup.graphql.generator.extensions.get
-import graphql.incremental.IncrementalExecutionResult
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.flow.buffer
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.reactive.asFlow
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
 import com.expediagroup.graphql.dataloader.KotlinDataLoaderRegistryFactory
 import com.expediagroup.graphql.dataloader.instrumentation.syncexhaustion.DataLoaderSyncExecutionExhaustedDataLoaderDispatcher
 import com.expediagroup.graphql.dataloader.instrumentation.syncexhaustion.GraphQLSyncExecutionExhaustedDataLoaderDispatcher
 import com.expediagroup.graphql.dataloader.instrumentation.syncexhaustion.state.SyncExecutionExhaustedState
+import com.expediagroup.graphql.generator.ExperimentalDefer
+import com.expediagroup.graphql.generator.extensions.get
 import com.expediagroup.graphql.server.extensions.containsMutation
+import com.expediagroup.graphql.server.extensions.discardsIncrementalResults
 import com.expediagroup.graphql.server.extensions.isBatchDataLoaderInstrumentation
 import com.expediagroup.graphql.server.extensions.toExecutionInput
 import com.expediagroup.graphql.server.extensions.toGraphQLError
@@ -47,36 +35,52 @@ import com.expediagroup.graphql.server.types.GraphQLRequest
 import com.expediagroup.graphql.server.types.GraphQLResponse
 import com.expediagroup.graphql.server.types.GraphQLServerRequest
 import com.expediagroup.graphql.server.types.GraphQLServerResponse
+import graphql.ExecutionInput
 import graphql.ExecutionResult
 import graphql.ExperimentalApi
 import graphql.GraphQL
 import graphql.GraphQLContext
 import graphql.execution.instrumentation.ChainedInstrumentation
 import graphql.execution.instrumentation.Instrumentation
+import graphql.incremental.IncrementalExecutionResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.supervisorScope
 import org.dataloader.DataLoaderRegistry
 import org.dataloader.instrumentation.DataLoaderInstrumentation
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 open class GraphQLRequestHandler(
     private val graphQL: GraphQL,
     private val dataLoaderRegistryFactory: KotlinDataLoaderRegistryFactory? = null
 ) {
 
-    private val instrumentations = graphQL.instrumentation.let { instrumentation ->
-        if (instrumentation is ChainedInstrumentation) instrumentation.instrumentations else listOf(instrumentation)
-    }
-
-    private fun Instrumentation.discardsIncrementalResults(): Boolean =
-        this is TracingInstrumentation || (this is ChainedInstrumentation && this.instrumentations.any { it.discardsIncrementalResults() })
-
-    private val batchDataLoaderInstrumentationType = instrumentations.firstOrNull(Instrumentation::isBatchDataLoaderInstrumentation)?.javaClass
+    private val batchDataLoaderInstrumentationType: Class<Instrumentation>? =
+        graphQL.instrumentation.let { instrumentation ->
+            when {
+                instrumentation is ChainedInstrumentation -> {
+                    instrumentation.instrumentations
+                        .firstOrNull(Instrumentation::isBatchDataLoaderInstrumentation)
+                        ?.javaClass
+                }
+                instrumentation.isBatchDataLoaderInstrumentation() -> instrumentation.javaClass
+                else -> null
+            }
+        }
 
     /**
      * Execute a GraphQL request in a non-blocking fashion.
@@ -120,8 +124,10 @@ open class GraphQLRequestHandler(
         request: GraphQLRequest,
         graphQLContext: GraphQLContext = GraphQLContext.getDefault()
     ): Flow<Map<String, Any?>> = flow {
-        require(batchDataLoaderInstrumentationType == null) { "Incremental execution requires automatic DataLoader dispatch" }
-        if (instrumentations.any { it.discardsIncrementalResults() }) {
+        require(!graphQL.isDoNotAutomaticallyDispatchDataLoader && batchDataLoaderInstrumentationType == null) {
+            "Incremental execution requires automatic DataLoader dispatch"
+        }
+        if (graphQL.instrumentation.discardsIncrementalResults()) {
             emit(mapOf("errors" to listOf(mapOf("message" to "TracingInstrumentation discards incremental results"))))
             return@flow
         }

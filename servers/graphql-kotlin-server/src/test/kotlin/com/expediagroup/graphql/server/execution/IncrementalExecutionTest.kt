@@ -16,17 +16,6 @@
 
 package com.expediagroup.graphql.server.execution
 
-import graphql.ExecutionResult
-import graphql.execution.instrumentation.SimplePerformantInstrumentation
-import graphql.execution.instrumentation.InstrumentationState
-import graphql.execution.instrumentation.parameters.InstrumentationExecutionParameters
-import graphql.ExecutionInput
-import graphql.execution.instrumentation.tracing.TracingInstrumentation
-import graphql.execution.instrumentation.ChainedInstrumentation
-import io.mockk.every
-import io.mockk.mockk
-import kotlin.test.assertFailsWith
-import kotlinx.coroutines.CancellationException
 import com.expediagroup.graphql.dataloader.KotlinDataLoader
 import com.expediagroup.graphql.dataloader.KotlinDataLoaderRegistryFactory
 import com.expediagroup.graphql.generator.ExperimentalDefer
@@ -35,9 +24,19 @@ import com.expediagroup.graphql.generator.TopLevelObject
 import com.expediagroup.graphql.generator.toSchema
 import com.expediagroup.graphql.server.extensions.getValueFromDataLoader
 import com.expediagroup.graphql.server.types.GraphQLRequest
+import graphql.ExecutionInput
+import graphql.ExecutionResult
 import graphql.GraphQL
 import graphql.GraphQLContext
+import graphql.execution.instrumentation.ChainedInstrumentation
+import graphql.execution.instrumentation.InstrumentationState
+import graphql.execution.instrumentation.SimplePerformantInstrumentation
+import graphql.execution.instrumentation.parameters.InstrumentationExecutionParameters
+import graphql.execution.instrumentation.tracing.TracingInstrumentation
 import graphql.schema.DataFetchingEnvironment
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -50,6 +49,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CompletableFuture
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -103,6 +103,14 @@ class IncrementalExecutionTest {
     }
 
     @Test
+    fun `reject manually disabled DataLoader dispatch before running a resolver`() {
+        val engine = GraphQL.newGraphQL(schema).doNotAutomaticallyDispatchDataLoader().build()
+        assertFailsWith<IllegalArgumentException> {
+            runBlocking { GraphQLRequestHandler(engine).executeIncrementally(GraphQLRequest("{ immediate }")).toList() }
+        }
+    }
+
+    @Test
     fun `reject tracing that loses the incremental publisher`() {
         val graphQL = GraphQL.newGraphQL(schema).instrumentation(ChainedInstrumentation(ChainedInstrumentation(TracingInstrumentation()))).build()
         val result = runBlocking {
@@ -115,6 +123,7 @@ class IncrementalExecutionTest {
     fun `execution failures are errors but cancellation propagates`() {
         val graphQL = mockk<GraphQL> {
             every { instrumentation } returns ChainedInstrumentation()
+            every { isDoNotAutomaticallyDispatchDataLoader } returns false
             every { executeAsync(any<ExecutionInput>()) } throws IllegalStateException("failed") andThenThrows CancellationException()
         }
         val results = GraphQLRequestHandler(graphQL).executeIncrementally(GraphQLRequest("{ immediate }"))

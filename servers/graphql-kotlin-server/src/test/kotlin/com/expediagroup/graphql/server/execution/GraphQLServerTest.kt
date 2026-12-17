@@ -17,20 +17,20 @@
 package com.expediagroup.graphql.server.execution
 
 import com.expediagroup.graphql.generator.ExperimentalDefer
-import graphql.GraphQLContext
-import kotlinx.coroutines.flow.flowOf
-import kotlin.test.assertNull
-import kotlin.test.assertSame
 import com.expediagroup.graphql.generator.extensions.toGraphQLContext
 import com.expediagroup.graphql.server.types.GraphQLBatchRequest
 import com.expediagroup.graphql.server.types.GraphQLRequest
+import graphql.GraphQLContext
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 
 @ExperimentalCoroutinesApi
 class GraphQLServerTest {
