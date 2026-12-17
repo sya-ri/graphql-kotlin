@@ -16,19 +16,11 @@
 
 package com.expediagroup.graphql.server.ktor
 
-import com.expediagroup.graphql.generator.ExperimentalDefer
-import com.expediagroup.graphql.server.execution.IncrementalDelivery
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.parseHeaderValue
-import io.ktor.server.response.respondBytesWriter
-import io.ktor.server.response.header
-import io.ktor.utils.io.writeStringUtf8
-import tools.jackson.databind.json.JsonMapper
 import com.apollographql.federation.graphqljava.tracing.FederatedTracingInstrumentation
 import com.expediagroup.graphql.apq.provider.AutomaticPersistedQueriesProvider
 import com.expediagroup.graphql.dataloader.instrumentation.syncexhaustion.GraphQLSyncExecutionExhaustedDataLoaderDispatcher
 import com.expediagroup.graphql.generator.ClasspathTypeResolver
+import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.generator.SchemaGenerator
 import com.expediagroup.graphql.generator.SchemaGeneratorConfig
 import com.expediagroup.graphql.generator.SimpleTypeResolver
@@ -41,6 +33,7 @@ import com.expediagroup.graphql.generator.federation.FederatedSimpleTypeResolver
 import com.expediagroup.graphql.generator.federation.toFederatedSchema
 import com.expediagroup.graphql.generator.internal.state.ClassScanner
 import com.expediagroup.graphql.server.execution.GraphQLRequestHandler
+import com.expediagroup.graphql.server.execution.IncrementalDelivery
 import com.expediagroup.graphql.server.ktor.subscriptions.KtorGraphQLWebSocketServer
 import graphql.execution.AsyncExecutionStrategy
 import graphql.execution.AsyncSerialExecutionStrategy
@@ -48,12 +41,19 @@ import graphql.execution.instrumentation.ChainedInstrumentation
 import graphql.execution.instrumentation.Instrumentation
 import graphql.execution.preparsed.PreparsedDocumentProvider
 import graphql.schema.GraphQLSchema
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.parseHeaderValue
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.BaseApplicationPlugin
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytesWriter
 import io.ktor.util.AttributeKey
+import io.ktor.utils.io.writeStringUtf8
+import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.jacksonMapperBuilder
 import kotlin.reflect.KClass
 import graphql.GraphQL as GraphQLEngine
@@ -210,7 +210,7 @@ internal fun List<Any>.toTopLevelObjects(): List<TopLevelObject> = this.map {
 }
 
 @OptIn(ExperimentalDefer::class)
-internal suspend fun GraphQL.executeRequest(call: ApplicationCall, mapper: () -> JsonMapper) {
+internal suspend fun GraphQL.executeRequest(call: ApplicationCall, mapper: Lazy<JsonMapper>) {
     if (deferEnabled) {
         call.response.header(HttpHeaders.Vary, HttpHeaders.Accept)
         val ranges = call.request.headers.getAll(HttpHeaders.Accept).orEmpty()
@@ -220,7 +220,7 @@ internal suspend fun GraphQL.executeRequest(call: ApplicationCall, mapper: () ->
             IncrementalDelivery.NOT_ACCEPTABLE -> return call.respond(HttpStatusCode.NotAcceptable)
             IncrementalDelivery.MULTIPART -> {
                 val results = server.executeIncrementally(call.request) ?: return call.respond(HttpStatusCode.BadRequest)
-                val parts = IncrementalDelivery.multipart(results, mapper()::writeValueAsString)
+                val parts = IncrementalDelivery.multipart(results, mapper.value::writeValueAsString)
                 return call.respondBytesWriter(ContentType.parse(IncrementalDelivery.CONTENT_TYPE)) {
                     parts.collect { part ->
                         writeStringUtf8(part)

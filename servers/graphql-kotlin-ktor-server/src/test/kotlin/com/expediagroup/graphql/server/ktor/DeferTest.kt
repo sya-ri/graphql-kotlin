@@ -16,14 +16,14 @@
 
 package com.expediagroup.graphql.server.ktor
 
-import kotlinx.coroutines.awaitCancellation
 import com.expediagroup.graphql.generator.ExperimentalDefer
+import com.expediagroup.graphql.server.operations.Query
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.routing.routing
-import com.expediagroup.graphql.server.operations.Query
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
@@ -47,7 +47,10 @@ class DeferTest {
                 }
                 server { deferEnabled = true }
             }
-            routing { graphQLPostRoute() }
+            routing {
+                graphQLGetRoute()
+                graphQLPostRoute()
+            }
         }.start(wait = false)
         try {
             verifyDelivery(server.engine.resolvedConnectors().single().port)
@@ -119,6 +122,16 @@ class DeferTest {
             assertEquals("--graphql--", reader.readLine())
             assertNull(reader.readLine())
         }
+        val get = URI("http://127.0.0.1:$port/graphql?query=%7Bfast%7D").toURL().openConnection() as HttpURLConnection
+        get.readTimeout = 10000
+        get.setRequestProperty("Accept", "multipart/mixed; deferSpec=20220824")
+        assertTrue(get.contentType.startsWith("multipart/mixed"))
+        get.inputStream.bufferedReader(Charsets.UTF_8).use {
+            val body = it.readText()
+            assertTrue(body.contains("""{"data":{"fast":"東京"}}"""))
+            assertTrue(body.endsWith("--graphql--\r\n"))
+        }
+
         val fallback = request(port, "multipart/mixed; incrementalSpec=v0.2, application/json")
         assertTrue(fallback.contentType.startsWith("application/json"))
         fallback.inputStream.use { assertEquals("完了", jacksonObjectMapper().readTree(it).at("/data/slow").asString()) }
