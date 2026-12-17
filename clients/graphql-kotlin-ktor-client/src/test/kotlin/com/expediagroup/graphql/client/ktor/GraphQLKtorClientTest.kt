@@ -16,6 +16,11 @@
 
 package com.expediagroup.graphql.client.ktor
 
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.JsonNull
+import java.io.EOFException
 import com.expediagroup.graphql.client.jackson.GraphQLClientJacksonSerializer
 import com.expediagroup.graphql.client.jackson.types.JacksonGraphQLError
 import com.expediagroup.graphql.client.jackson.types.JacksonGraphQLResponse
@@ -66,6 +71,51 @@ class GraphQLKtorClientTest {
 
     private val json = Json
     private val objectMapper = jacksonObjectMapper()
+
+    private val incrementalType = "multipart/mixed; boundary=abc; deferSpec=20220824"
+    private val firstPart = "--abc\r\nContent-Type: application/json\r\n\r\n" +
+        """{"data":{"nullable":null},"hasNext":true}""" + "\r\n--abc\r\n"
+
+    private fun stubDelivery(type: String, content: String) {
+        WireMock.stubFor(
+            WireMock.post("/graphql")
+                .withHeader("Accept", WireMock.containing("deferSpec=20220824"))
+                .willReturn(WireMock.aResponse().withHeader("Content-Type", type).withBody(content))
+        )
+    }
+
+    @Test
+    fun `incremental results distinguish missing non-null fields from nulls`() = runBlocking {
+        val last = """{"incremental":[{"path":[],"label":"name","data":{"helloWorld":"世界"}}],"hasNext":false}"""
+        stubDelivery(incrementalType, firstPart + "content-type: application/json; charset=utf-8\r\n\r\n$last\r\n--abc--\r\n")
+        for (serializer in listOf(GraphQLClientJacksonSerializer(), GraphQLClientKotlinxSerializer())) {
+            GraphQLKtorClient(URL("${wireMockServer.baseUrl()}/graphql"), serializer = serializer).use { client ->
+                val results = client.executeIncrementally(HelloWorldQuery()).toList()
+                assertEquals(2, results.size)
+                val data = results.first().getValue("data").jsonObject
+                assertNull(data["helloWorld"])
+                assertEquals(JsonNull, data["nullable"])
+                assertEquals(Json.parseToJsonElement(last), results.last())
+            }
+        }
+    }
+
+    @Test
+    fun `incremental request accepts JSON and rejects truncated or unsupported responses`() {
+        GraphQLKtorClient(URL("${wireMockServer.baseUrl()}/graphql"), serializer = GraphQLClientJacksonSerializer()).use { client ->
+            val flow = client.executeIncrementally(HelloWorldQuery())
+            val json = """{"data":{"helloWorld":"hello"}}"""
+            stubDelivery("application/json", json)
+            assertEquals(Json.parseToJsonElement(json), runBlocking { flow.first() })
+            stubDelivery(incrementalType, firstPart + "Content-Type: application/json\r\n\r\n$json\r\n")
+            runBlocking { flow.first() }
+            assertFailsWith<EOFException> { runBlocking { flow.toList() } }
+            for (type in listOf("multipart/mixed; incrementalSpec=v0.2", "multipart/mixed; deferSpec=20220824")) {
+                stubDelivery(type, firstPart)
+                assertFailsWith<IllegalArgumentException> { runBlocking { flow.toList() } }
+            }
+        }
+    }
 
     @BeforeEach
     fun setUp() {

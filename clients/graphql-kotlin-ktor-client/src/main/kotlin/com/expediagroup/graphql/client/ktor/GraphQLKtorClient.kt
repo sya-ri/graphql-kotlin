@@ -16,6 +16,15 @@
 
 package com.expediagroup.graphql.client.ktor
 
+import io.ktor.client.request.preparePost
+import io.ktor.http.contentType
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import com.expediagroup.graphql.client.GraphQLClient
 import com.expediagroup.graphql.client.extensions.getQueryId
 import com.expediagroup.graphql.client.extensions.toExtensionsBodyMap
@@ -51,6 +60,29 @@ open class GraphQLKtorClient(
     private val serializer: GraphQLClientSerializer = defaultGraphQLSerializer(),
     override val automaticPersistedQueriesSettings: AutomaticPersistedQueriesSettings = AutomaticPersistedQueriesSettings()
 ) : GraphQLClient<HttpRequestBuilder>, Closeable {
+
+    /**
+     * Stream experimental @defer payloads as JSON objects, preserving missing fields and explicit nulls.
+     * Each collection sends a full POST request. No partial object is decoded into a generated result type.
+     */
+    fun executeIncrementally(
+        request: GraphQLClientRequest<*>,
+        requestCustomizer: HttpRequestBuilder.() -> Unit = {}
+    ): Flow<JsonObject> = flow {
+        httpClient.preparePost(url) {
+            expectSuccess = true
+            apply(requestCustomizer)
+            header(HttpHeaders.Accept, "multipart/mixed; deferSpec=20220824, application/json")
+            setBody(TextContent(serializer.serialize(request), ContentType.Application.Json))
+        }.execute { response ->
+            val type = requireNotNull(response.contentType()) { "Missing response Content-Type" }
+            when {
+                type.match(ContentType.Application.Json) -> emit(Json.parseToJsonElement(response.bodyAsText()).jsonObject)
+                type.match(ContentType.MultiPart.Mixed) -> readDeferredParts(response.bodyAsChannel(), type)
+                else -> error("Unexpected GraphQL content type: $type")
+            }
+        }
+    }
 
     override suspend fun <T : Any> execute(request: GraphQLClientRequest<T>, requestCustomizer: HttpRequestBuilder.() -> Unit): GraphQLClientResponse<T> {
         return if (automaticPersistedQueriesSettings.enabled) {
