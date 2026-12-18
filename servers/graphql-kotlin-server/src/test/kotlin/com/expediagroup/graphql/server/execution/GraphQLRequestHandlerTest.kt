@@ -60,6 +60,7 @@ import kotlin.test.assertNull
 
 class GraphQLRequestHandlerTest {
 
+    private val subscription = BasicSubscription()
     private val testSchema: GraphQLSchema = toSchema(
         config = SchemaGeneratorConfig(
             supportedPackages = listOf("com.expediagroup.graphql.server.execution"),
@@ -67,7 +68,7 @@ class GraphQLRequestHandlerTest {
         ),
         queries = listOf(TopLevelObject(BasicQuery())),
         mutations = listOf(TopLevelObject(BasicMutation())),
-        subscriptions = listOf(TopLevelObject(BasicSubscription())),
+        subscriptions = listOf(TopLevelObject(subscription)),
     )
     private val testGraphQL: GraphQL = GraphQL.newGraphQL(testSchema).subscriptionExecutionStrategy(FlowSubscriptionExecutionStrategy()).build()
     private val graphQLRequestHandler = GraphQLRequestHandler(testGraphQL)
@@ -333,11 +334,17 @@ class GraphQLRequestHandlerTest {
 
     @Test
     @OptIn(ExperimentalDefer::class)
-    fun `reject a subscription over incremental HTTP`() = runBlocking {
-        val request = GraphQLRequest("""subscription { users(name: "Jane Doe") { name } }""")
+    fun `reject a subscription over incremental HTTP before invoking the resolver`() = runBlocking {
+        val document = """query Hello { hello(name: "Jane") } subscription Users { users(name: "Jane") { name } }"""
+        val request = GraphQLRequest(query = document, operationName = "Users")
         val result = graphQLRequestHandler.executeIncrementally(request).single()
-        assertNotNull(result["errors"])
+        assertEquals(0, subscription.calls)
+        val error = (result["errors"] as List<*>).single() as Map<*, *>
+        assertEquals("Use WebSocket transport for subscriptions", error["message"])
         assertNull(result["data"])
+
+        val query = graphQLRequestHandler.executeIncrementally(request.copy(operationName = "Hello")).single()
+        assertEquals(mapOf("hello" to "Hello Jane!"), query["data"])
     }
 
     @Test
@@ -361,6 +368,7 @@ class GraphQLRequestHandlerTest {
             graphQLRequestHandler.executeSubscription(request, context).first()
         }
 
+        assertEquals(1, subscription.calls)
         assertNotNull(response.data as? Map<*, *>) { data ->
             assertNotNull(data["users"] as? Map<*, *>) { user ->
                 assertEquals("Jane Doe", user["name"])
@@ -427,7 +435,12 @@ class GraphQLRequestHandlerTest {
     }
 
     class BasicSubscription {
-        fun users(name: String): Flow<User> = flowOf(User(Random.nextInt(), name))
+        internal var calls = 0
+
+        fun users(name: String): Flow<User> {
+            calls++
+            return flowOf(User(Random.nextInt(), name))
+        }
 
         fun withFlowError(): Flow<User> = flow {
             throw Exception("Subscription failure")

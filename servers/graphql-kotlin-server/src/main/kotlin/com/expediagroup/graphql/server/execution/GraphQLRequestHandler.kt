@@ -40,6 +40,10 @@ import graphql.ExecutionResult
 import graphql.ExperimentalApi
 import graphql.GraphQL
 import graphql.GraphQLContext
+import graphql.execution.AbortExecutionException
+import graphql.execution.ExecutionContext
+import graphql.execution.ExecutionStrategy
+import graphql.execution.ExecutionStrategyParameters
 import graphql.execution.instrumentation.ChainedInstrumentation
 import graphql.execution.instrumentation.Instrumentation
 import graphql.incremental.IncrementalExecutionResult
@@ -61,7 +65,7 @@ import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.supervisorScope
 import org.dataloader.DataLoaderRegistry
 import org.dataloader.instrumentation.DataLoaderInstrumentation
-import org.reactivestreams.Publisher
+import java.util.concurrent.CompletableFuture
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -82,6 +86,14 @@ open class GraphQLRequestHandler(
                 else -> null
             }
         }
+
+    // Let GraphQL Java select the operation, including for cached documents, before any subscription resolver runs.
+    private val incrementalGraphQL by lazy {
+        graphQL.transform { builder ->
+            builder.valueUnboxer(graphQL.valueUnboxer)
+                .subscriptionExecutionStrategy(RejectSubscriptionExecutionStrategy)
+        }
+    }
 
     /**
      * Execute a GraphQL request in a non-blocking fashion.
@@ -142,16 +154,11 @@ open class GraphQLRequestHandler(
             val registry = dataLoaderRegistryFactory?.generate(context)
             input = request.toExecutionInput(context, registry)
             val result = try {
-                graphQL.executeAsync(input).await()
+                incrementalGraphQL.executeAsync(input).await()
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
                 emit(mapOf("errors" to listOf(exception.toGraphQLError().toSpecification())))
-                return@flow
-            }
-            val data = result.getData<Any>()
-            if (data is Flow<*> || data is Publisher<*>) {
-                emit(mapOf("errors" to listOf(mapOf("message" to "Use WebSocket transport for subscriptions"))))
                 return@flow
             }
             emit(result.toSpecification())
@@ -242,4 +249,12 @@ open class GraphQLRequestHandler(
                 emit(GraphQLResponse<Any?>(errors = listOf(error.toGraphQLKotlinType())))
             }
     }
+}
+
+private object RejectSubscriptionExecutionStrategy : ExecutionStrategy() {
+    override fun execute(
+        executionContext: ExecutionContext,
+        parameters: ExecutionStrategyParameters
+    ): CompletableFuture<ExecutionResult> =
+        CompletableFuture.completedFuture(AbortExecutionException("Use WebSocket transport for subscriptions").toExecutionResult())
 }

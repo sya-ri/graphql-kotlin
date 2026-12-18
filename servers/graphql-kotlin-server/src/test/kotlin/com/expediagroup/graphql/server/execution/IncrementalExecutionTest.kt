@@ -127,6 +127,7 @@ class IncrementalExecutionTest {
     @Test
     fun `a cached document can be executed with and without incremental delivery`() = runBlocking {
         val engine = GraphQL.newGraphQL(schema)
+            .valueUnboxer { value -> if (value == 1) 10 else value }
             .preparsedDocumentProvider(AutomaticPersistedQueriesProvider(DefaultAutomaticPersistedQueriesCache()))
             .build()
         val handler = GraphQLRequestHandler(engine)
@@ -146,6 +147,7 @@ class IncrementalExecutionTest {
         val graphQL = mockk<GraphQL> {
             every { instrumentation } returns ChainedInstrumentation()
             every { isDoNotAutomaticallyDispatchDataLoader } returns false
+            every { transform(any()) } returns this@mockk
             every { executeAsync(any<ExecutionInput>()) } throws IllegalStateException("failed") andThenThrows CancellationException()
         }
         val results = GraphQLRequestHandler(graphQL).executeIncrementally(GraphQLRequest("{ immediate }"))
