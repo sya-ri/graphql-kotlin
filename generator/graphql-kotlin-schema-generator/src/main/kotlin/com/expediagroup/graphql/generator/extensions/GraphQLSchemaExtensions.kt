@@ -50,14 +50,13 @@ fun GraphQLSchema.print(
             .includeScalarTypes(includeScalarTypes)
             .includeSchemaDefinition(includeDefaultSchemaDefinition)
             .includeDirectives(includeDirectives)
-            .includeDirectives(
-                includeDirectivesFilter.and { directiveName ->
-                    directiveName != Directives.DeferDirective.name || getDirective(directiveName)?.definition?.additionalData?.get(DEFER_ENABLED) == "true"
-                }
-            )
+            .includeDirectives(includeDirectivesFilter.and(::isDirectiveVisible))
             .includeDirectiveDefinitions(includeDirectiveDefinitions)
             .let { options ->
                 val semanticIntrospection = semanticIntrospectionFilter(this)
                 if (includeIntrospectionTypes || semanticIntrospection == null) options else options.includeSchemaElement(semanticIntrospection)
             }
     ).print(this)
+
+internal fun GraphQLSchema.isDirectiveVisible(name: String): Boolean =
+    name != Directives.DeferDirective.name || getDirective(name)?.definition?.additionalData?.get(DEFER_ENABLED) == "true"

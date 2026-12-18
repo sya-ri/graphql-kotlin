@@ -17,6 +17,7 @@
 package com.expediagroup.graphql.generator.extensions
 
 import com.expediagroup.graphql.generator.ExperimentalDefer
+import com.expediagroup.graphql.generator.SchemaGenerator
 import com.expediagroup.graphql.generator.TopLevelObject
 import com.expediagroup.graphql.generator.annotations.GraphQLDescription
 import com.expediagroup.graphql.generator.annotations.GraphQLDirective
@@ -39,9 +40,14 @@ class GraphQLSchemaExtensionsTest {
     @Test
     @OptIn(ExperimentalDefer::class)
     fun `advertise defer in SDL and introspection only when enabled`() {
-        listOf(false, true).forEach { enabled ->
-            val config = testSchemaConfig().apply { deferEnabled = enabled }
-            val schema = toSchema(config, listOf(TopLevelObject(SimpleQuery())))
+        val config = testSchemaConfig()
+        val schemas = SchemaGenerator(config).use { generator ->
+            listOf(true, false, true).map { enabled ->
+                config.deferEnabled = enabled
+                enabled to generator.generateSchema(listOf(TopLevelObject(SimpleQuery())))
+            }
+        }
+        schemas.forEach { (enabled, schema) ->
             val result = GraphQL.newGraphQL(schema).build().execute("{ __schema { directives { name } } }")
             assertEquals(emptyList(), result.errors)
             val data = result.getData<Map<String, Map<String, List<Map<String, String>>>>>()

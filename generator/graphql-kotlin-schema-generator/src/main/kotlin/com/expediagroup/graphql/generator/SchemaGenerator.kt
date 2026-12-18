@@ -16,6 +16,7 @@
 
 package com.expediagroup.graphql.generator
 
+import com.expediagroup.graphql.generator.extensions.isDirectiveVisible
 import com.expediagroup.graphql.generator.internal.extensions.getGraphQLDescription
 import com.expediagroup.graphql.generator.internal.extensions.getKClass
 import com.expediagroup.graphql.generator.internal.state.AdditionalType
@@ -73,19 +74,20 @@ open class SchemaGenerator(internal val config: SchemaGeneratorConfig) : Closeab
             codeRegistry.fieldVisibility(NoIntrospectionGraphqlFieldVisibility.NO_INTROSPECTION_FIELD_VISIBILITY)
         }
 
-        // GraphQL Java always installs @defer, even after clearDirectives().
+        val schemaBuilder = config.hooks.willBuildSchema(queries, mutations, subscriptions, additionalTypes, additionalInputTypes, schemaObject)
+        // GraphQL Java always installs @defer. Mark only the schema that opted in.
         if (config.deferEnabled) {
             val defer = Directives.DeferDirective
-            directives[defer.name] = defer.transform { builder ->
-                builder.definition(requireNotNull(defer.definition).transform { it.additionalData(DEFER_ENABLED, "true") })
-            }
+            val definition = requireNotNull(defer.definition).transform { it.additionalData(DEFER_ENABLED, "true") }
+            schemaBuilder.additionalDirective(defer.transform { it.definition(definition) })
         } else {
             codeRegistry.dataFetcherIfAbsent(FieldCoordinates.coordinates("__Schema", "directives")) { environment ->
-                environment.graphQLSchema.directives.filterNot { it.name == Directives.DeferDirective.name }
+                val schema = environment.graphQLSchema
+                schema.directives.filter { schema.isDirectiveVisible(it.name) }
             }
         }
 
-        return config.hooks.willBuildSchema(queries, mutations, subscriptions, additionalTypes, additionalInputTypes, schemaObject)
+        return schemaBuilder
             .also { builder ->
                 if (schemaObject != null) {
                     builder.description(schemaObject.kClass.getGraphQLDescription())
