@@ -135,7 +135,7 @@ internal fun generateCustomClassName(context: GraphQLClientGeneratorContext, gra
 
                                 // Track selection set for this variant
                                 if (selectionSet != null) {
-                                    val selectedFields = calculateSelectedFields(context, graphQLTypeDefinition.name, selectionSet)
+                                    val selectedFields = calculateSelectedFields(context, graphQLTypeDefinition, selectionSet)
                                     context.sharedTypeVariantToSelectionSetMap[variantName] = selectedFields
                                 }
                             }
@@ -146,7 +146,7 @@ internal fun generateCustomClassName(context: GraphQLClientGeneratorContext, gra
 
                             // Track selection set for this variant
                             if (selectionSet != null) {
-                                val selectedFields = calculateSelectedFields(context, graphQLTypeDefinition.name, selectionSet)
+                                val selectedFields = calculateSelectedFields(context, graphQLTypeDefinition, selectionSet)
                                 context.sharedTypeVariantToSelectionSetMap[graphQLTypeDefinition.name] = selectedFields
                             }
                         }
@@ -239,7 +239,7 @@ internal fun generateClassName(
     context.classNameCache[graphQLTypeName] = classNames
 
     if (selectionSet != null) {
-        val selectedFields = calculateSelectedFields(context, typeName, selectionSet)
+        val selectedFields = calculateSelectedFields(context, graphQLType, selectionSet)
         context.typeToSelectionSetMap[typeName] = selectedFields
     }
 
@@ -250,56 +250,49 @@ private fun ClassName.simpleNameWithoutWrapper() = this.simpleName.substringAfte
 
 private fun isCachedTypeApplicable(context: GraphQLClientGeneratorContext, graphQLTypeName: String, graphQLTypeDefinition: TypeDefinition<*>, selectionSet: SelectionSet): Boolean =
     when (graphQLTypeDefinition) {
-        is UnionTypeDefinition -> verifySelectionSet(context, graphQLTypeName, selectionSet)
-        is InterfaceTypeDefinition -> verifySelectionSet(context, graphQLTypeName, selectionSet)
-        is ObjectTypeDefinition -> verifySelectionSet(context, graphQLTypeName, selectionSet)
+        is UnionTypeDefinition, is InterfaceTypeDefinition, is ObjectTypeDefinition ->
+            calculateSelectedFields(context, graphQLTypeDefinition, selectionSet) == context.typeToSelectionSetMap[graphQLTypeName]
         else -> true
     }
 
-private fun verifySelectionSet(context: GraphQLClientGeneratorContext, graphQLTypeName: String, selectionSet: SelectionSet): Boolean {
-    val selectedFields = calculateSelectedFields(context, graphQLTypeName, selectionSet)
-    val cachedTypeFields = context.typeToSelectionSetMap[graphQLTypeName]
-    return selectedFields == cachedTypeFields
-}
-
-private fun calculateSelectedFields(
-    context: GraphQLClientGeneratorContext,
-    targetType: String,
-    selectionSet: SelectionSet,
-    path: String = ""
-): Set<String> {
+private fun calculateSelectedFields(context: GraphQLClientGeneratorContext, typeDefinition: NamedNode<*>, selectionSet: SelectionSet): Set<String> {
+    val targetType = checkNotNull(typeDefinition.name)
+    // Polymorphic types collect each implementation's selections separately.
+    val isObject = typeDefinition is ObjectTypeDefinition
     val result = mutableSetOf<String>()
-    selectionSet.selections.forEach { selection ->
-        when (selection) {
-            is Field -> {
-                val fieldName = selection.alias ?: checkNotNull(selection.name)
-                // @skip and @include make the generated property nullable.
-                result.add(path + fieldName + if (selection.isConditional()) "?" else "")
-                selection.selectionSet?.let {
-                    result.addAll(calculateSelectedFields(context, targetType, it, "$path$fieldName."))
+    val visitedFragments = mutableSetOf<Pair<String, String>>()
+
+    fun collect(selections: SelectionSet, path: String) {
+        selections.selections.forEach { selection ->
+            when (selection) {
+                is Field -> {
+                    val fieldKey = if (isObject && selection.resultKey != selection.name) "${selection.resultKey}:${selection.name}" else selection.resultKey
+                    val fieldPath = path + fieldKey
+                    val conditional = isObject && selection.isConditional()
+                    val added = result.add(if (conditional) "$fieldPath?" else fieldPath)
+                    selection.selectionSet?.let {
+                        // Repeated conditional objects need validation even if their combined fields match a cached type.
+                        if (!added && conditional) result.add("$fieldPath?+")
+                        collect(it, "$fieldPath.")
+                    }
                 }
-            }
-            is InlineFragment -> {
-                val targetFragmentType = checkNotNull(selection.typeCondition).name
-                val fragmentPathPrefix = if (targetFragmentType == targetType) {
-                    path
-                } else {
-                    "$path$targetFragmentType."
+                is InlineFragment -> {
+                    val type = selection.typeCondition?.name ?: targetType
+                    if (isObject && selection.isConditional()) result.add("$path...$type?")
+                    collect(selection.selectionSet, if (type == targetType) path else "$path$type.")
                 }
-                result.addAll(calculateSelectedFields(context, targetType, checkNotNull(selection.selectionSet), fragmentPathPrefix))
-            }
-            is FragmentSpread -> {
-                val fragmentDefinition = context.queryDocument.findFragmentDefinition(context, checkNotNull(selection.name), targetType)
-                val targetFragmentType = checkNotNull(fragmentDefinition.typeCondition).name
-                val fragmentPathPrefix = if (targetFragmentType == targetType) {
-                    path
-                } else {
-                    "$path$targetFragmentType."
+                is FragmentSpread -> {
+                    val fragment = context.queryDocument.findFragmentDefinition(context, selection.name, targetType)
+                    val type = fragment.typeCondition.name
+                    if (isObject && selection.isConditional()) result.add("$path...$type?")
+                    if (visitedFragments.add(path to selection.name)) {
+                        collect(fragment.selectionSet, if (type == targetType) path else "$path$type.")
+                    }
                 }
-                result.addAll(calculateSelectedFields(context, targetType, checkNotNull(fragmentDefinition.selectionSet), fragmentPathPrefix))
             }
         }
     }
+    collect(selectionSet, "")
     return result
 }
 
@@ -314,7 +307,7 @@ private fun isCachedTypeApplicableForSharedType(
 ): Boolean {
     if (selectionSet == null) return true
 
-    val selectedFields = calculateSelectedFields(context, graphQLTypeDefinition.name, selectionSet)
+    val selectedFields = calculateSelectedFields(context, graphQLTypeDefinition, selectionSet)
     val cachedTypeFields = context.sharedTypeVariantToSelectionSetMap[cachedClassName.simpleName]
     return selectedFields == cachedTypeFields
 }

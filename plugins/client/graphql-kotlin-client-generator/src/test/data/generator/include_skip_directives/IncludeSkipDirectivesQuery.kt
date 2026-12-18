@@ -12,7 +12,7 @@ import kotlin.String
 import kotlin.reflect.KClass
 
 public const val INCLUDE_SKIP_DIRECTIVES_QUERY: String =
-    "query IncludeSkipDirectivesQuery(${'$'}includeCondition: Boolean!, ${'$'}skipCondition: Boolean!) {\n  required: complexObjectQuery { name }\n  included: complexObjectQuery { name @include(if: ${'$'}includeCondition) }\n  skipped: complexObjectQuery { name @skip(if: ${'$'}skipCondition) }\n  enumQuery @include(if: ${'$'}includeCondition)\n  scalarQuery @skip(if: ${'$'}skipCondition) {\n    count\n  }\n}"
+    "query IncludeSkipDirectivesQuery(${'$'}includeCondition: Boolean!, ${'$'}skipCondition: Boolean!) {\n  required: complexObjectQuery { name }\n  included: complexObjectQuery { ...includedName }\n  skipped: complexObjectQuery { name @skip(if: ${'$'}skipCondition) }\n  enumQuery @include(if: ${'$'}includeCondition)\n  scalarQuery @skip(if: ${'$'}skipCondition) {\n    count\n  }\n}\n\nfragment includedName on ComplexObject {\n  name @include(if: ${'$'}includeCondition)\n}"
 
 @Generated
 public class IncludeSkipDirectivesQuery(

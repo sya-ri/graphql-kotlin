@@ -1,0 +1,7 @@
+query ConditionalInline($showName: Boolean!) {
+  first: complexObjectQuery { id ... on ComplexObject { name } }
+  second: complexObjectQuery {
+    id
+    ... on ComplexObject @include(if: $showName) { name }
+  }
+}

@@ -32,6 +32,7 @@ import com.squareup.kotlinpoet.TypeName
 import graphql.Directives.DeprecatedDirective
 import graphql.Directives.IncludeDirective
 import graphql.Directives.SkipDirective
+import graphql.language.DirectivesContainer
 import graphql.language.Field
 import graphql.language.FieldDefinition
 import graphql.language.NonNullType
@@ -163,4 +164,7 @@ internal fun generateCustomScalarPropertyAnnotations(context: GraphQLClientGener
     return result
 }
 
-internal fun Field.isConditional(): Boolean = hasDirective(SkipDirective.name) || hasDirective(IncludeDirective.name)
+/**
+ * Both the generated property and the response type cache must account for selections that can be omitted.
+ */
+internal fun DirectivesContainer<*>.isConditional(): Boolean = hasDirective(SkipDirective.name) || hasDirective(IncludeDirective.name)
