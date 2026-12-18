@@ -5,16 +5,17 @@ title: Configuration Properties
 
 `graphql-kotlin-spring-server` relies
 on [GraphQLConfigurationProperties](https://github.com/ExpediaGroup/graphql-kotlin/blob/master/servers/graphql-kotlin-spring-server/src/main/kotlin/com/expediagroup/graphql/server/spring/GraphQLConfigurationProperties.kt)
-to provide various customizations of the auto-configuration library. All applicable configuration properties
-expose [configuration
-metadata](https://docs.spring.io/spring-boot/docs/current/reference/html/configuration-metadata.html) that provide
-details on the supported configuration properties.
+to provide various customizations of the auto-configuration library. See the
+[configuration metadata](https://docs.spring.io/spring-boot/docs/current/reference/html/configuration-metadata.html)
+for property descriptions. The experimental `graphql.defer.enabled` setting is read through `@Value`
+and does not appear in the generated metadata.
 
 | Property                                    | Description                                                                                                                              | Default Value                 |
 |---------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------|
 | graphql.endpoint                            | GraphQL server endpoint                                                                                                                  | graphql                       |
 | graphql.packages                            | List of supported packages that can contain GraphQL schema type definitions                                                              |                               |
 | graphql.printSchema                         | Boolean flag indicating whether to print the schema after generator creates it                                                           | false                         |
+| graphql.defer.enabled                       | Enable experimental [incremental delivery with `@defer`](../defer.md)                                                                    | false                         |
 | graphql.serializationLibrary                | Configure which serialization library will be used for GraphQLRequest and GraphQLResponse types, supported libraries: JACKSON / FASTJSON | JACKSON                       |
 | graphql.federation.enabled                  | Boolean flag indicating whether to generate federated GraphQL model                                                                      | false                         |
 | graphql.federation.tracing.enabled          | Boolean flag indicating whether add federated tracing data to the extensions                                                             | true (if federation enabled)  |

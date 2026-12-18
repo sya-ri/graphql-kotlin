@@ -16,6 +16,7 @@
 
 package com.expediagroup.graphql.generator
 
+import com.expediagroup.graphql.generator.extensions.isDirectiveVisible
 import com.expediagroup.graphql.generator.internal.extensions.getGraphQLDescription
 import com.expediagroup.graphql.generator.internal.extensions.getKClass
 import com.expediagroup.graphql.generator.internal.state.AdditionalType
@@ -26,6 +27,8 @@ import com.expediagroup.graphql.generator.internal.types.generateMutations
 import com.expediagroup.graphql.generator.internal.types.generateQueries
 import com.expediagroup.graphql.generator.internal.types.generateSchemaDirectives
 import com.expediagroup.graphql.generator.internal.types.generateSubscriptions
+import graphql.Directives
+import graphql.schema.FieldCoordinates
 import graphql.schema.GraphQLCodeRegistry
 import graphql.schema.GraphQLDirective
 import graphql.schema.GraphQLNamedType
@@ -55,6 +58,7 @@ open class SchemaGenerator(internal val config: SchemaGeneratorConfig) : Closeab
     /**
      * Generate a schema given a list of objects to parse for the queries, mutations, and subscriptions.
      */
+    @OptIn(ExperimentalDefer::class)
     open fun generateSchema(
         queries: List<TopLevelObject>,
         mutations: List<TopLevelObject> = emptyList(),
@@ -70,7 +74,20 @@ open class SchemaGenerator(internal val config: SchemaGeneratorConfig) : Closeab
             codeRegistry.fieldVisibility(NoIntrospectionGraphqlFieldVisibility.NO_INTROSPECTION_FIELD_VISIBILITY)
         }
 
-        return config.hooks.willBuildSchema(queries, mutations, subscriptions, additionalTypes, additionalInputTypes, schemaObject)
+        val schemaBuilder = config.hooks.willBuildSchema(queries, mutations, subscriptions, additionalTypes, additionalInputTypes, schemaObject)
+        // GraphQL Java always installs @defer. Mark only the schema that opted in.
+        if (config.deferEnabled) {
+            val defer = Directives.DeferDirective
+            val definition = requireNotNull(defer.definition).transform { it.additionalData(DEFER_ENABLED, "true") }
+            schemaBuilder.additionalDirective(defer.transform { it.definition(definition) })
+        } else {
+            codeRegistry.dataFetcherIfAbsent(FieldCoordinates.coordinates("__Schema", "directives")) { environment ->
+                val schema = environment.graphQLSchema
+                schema.directives.filter { schema.isDirectiveVisible(it.name) }
+            }
+        }
+
+        return schemaBuilder
             .also { builder ->
                 if (schemaObject != null) {
                     builder.description(schemaObject.kClass.getGraphQLDescription())

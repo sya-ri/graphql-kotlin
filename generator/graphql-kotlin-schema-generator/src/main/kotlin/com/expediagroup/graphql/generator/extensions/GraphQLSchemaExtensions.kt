@@ -16,6 +16,7 @@
 
 package com.expediagroup.graphql.generator.extensions
 
+import com.expediagroup.graphql.generator.DEFER_ENABLED
 import com.expediagroup.graphql.generator.semantic.semanticIntrospectionFilter
 import graphql.Directives
 import graphql.schema.GraphQLSchema
@@ -49,14 +50,13 @@ fun GraphQLSchema.print(
             .includeScalarTypes(includeScalarTypes)
             .includeSchemaDefinition(includeDefaultSchemaDefinition)
             .includeDirectives(includeDirectives)
-            .includeDirectives(
-                includeDirectivesFilter.and { directiveName ->
-                    directiveName != Directives.DeferDirective.name
-                }
-            )
+            .includeDirectives(includeDirectivesFilter.and(::isDirectiveVisible))
             .includeDirectiveDefinitions(includeDirectiveDefinitions)
             .let { options ->
                 val semanticIntrospection = semanticIntrospectionFilter(this)
                 if (includeIntrospectionTypes || semanticIntrospection == null) options else options.includeSchemaElement(semanticIntrospection)
             }
     ).print(this)
+
+internal fun GraphQLSchema.isDirectiveVisible(name: String): Boolean =
+    name != Directives.DeferDirective.name || getDirective(name)?.definition?.additionalData?.get(DEFER_ENABLED) == "true"

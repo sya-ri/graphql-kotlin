@@ -1,0 +1,26 @@
+query Deferred {
+  interfaceQuery {
+    __typename
+    ... @defer { id }
+    ... on FirstInterfaceImplementation { ... @defer { intValue } }
+    ...Second @defer
+  }
+  ... @defer(label: "root") {
+    unionQuery {
+      __typename
+      ... on BasicObject { id }
+      ... on ComplexObject {
+        id
+        ...Identity
+        details { id }
+      }
+      ...Details @defer
+    }
+  }
+}
+fragment Identity on ComplexObject { ... @defer { id name } }
+fragment Details on ComplexObject {
+  ...Identity
+  details { ... @defer { value } }
+}
+fragment Second on SecondInterfaceImplementation { floatValue }

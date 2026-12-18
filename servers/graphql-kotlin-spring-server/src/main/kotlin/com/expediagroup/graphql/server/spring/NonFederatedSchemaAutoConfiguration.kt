@@ -17,6 +17,7 @@
 package com.expediagroup.graphql.server.spring
 
 import com.expediagroup.graphql.generator.ClasspathTypeResolver
+import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.generator.GraphQLTypeResolver
 import com.expediagroup.graphql.generator.SchemaGeneratorConfig
 import com.expediagroup.graphql.generator.TopLevelNames
@@ -60,6 +61,7 @@ class NonFederatedSchemaAutoConfiguration(
 
     @Bean
     @ConditionalOnMissingBean
+    @OptIn(ExperimentalDefer::class)
     fun schemaConfig(
         topLevelNames: Optional<TopLevelNames>,
         hooks: Optional<SchemaGeneratorHooks>,
@@ -72,7 +74,7 @@ class NonFederatedSchemaAutoConfiguration(
         dataFetcherFactoryProvider = dataFetcherFactoryProvider,
         introspectionEnabled = config.introspection.enabled,
         typeResolver = typeResolver
-    )
+    ).apply { deferEnabled = config.deferEnabled }
 
     @Bean
     @ConditionalOnMissingBean

@@ -16,6 +16,8 @@
 
 package com.expediagroup.graphql.generator.extensions
 
+import com.expediagroup.graphql.generator.ExperimentalDefer
+import com.expediagroup.graphql.generator.SchemaGenerator
 import com.expediagroup.graphql.generator.TopLevelObject
 import com.expediagroup.graphql.generator.annotations.GraphQLDescription
 import com.expediagroup.graphql.generator.annotations.GraphQLDirective
@@ -25,6 +27,7 @@ import com.expediagroup.graphql.generator.getTestSchemaConfigWithMockedDirective
 import com.expediagroup.graphql.generator.scalars.ID
 import com.expediagroup.graphql.generator.testSchemaConfig
 import com.expediagroup.graphql.generator.toSchema
+import graphql.GraphQL
 import graphql.introspection.Introspection
 import graphql.schema.GraphQLSchema
 import org.junit.jupiter.api.Test
@@ -33,6 +36,27 @@ import kotlin.test.assertEquals
 
 @Suppress("Detekt.TrailingWhitespace", "Detekt.FunctionOnlyReturningConstant", "Detekt.UseDataClass", "Detekt.UnusedPrivateMember")
 class GraphQLSchemaExtensionsTest {
+
+    @Test
+    @OptIn(ExperimentalDefer::class)
+    fun `advertise defer in SDL and introspection only when enabled`() {
+        val config = testSchemaConfig()
+        val schemas = SchemaGenerator(config).use { generator ->
+            listOf(true, false, true).map { enabled ->
+                config.deferEnabled = enabled
+                enabled to generator.generateSchema(listOf(TopLevelObject(SimpleQuery())))
+            }
+        }
+        schemas.forEach { (enabled, schema) ->
+            val result = GraphQL.newGraphQL(schema).build().execute("{ __schema { directives { name } } }")
+            assertEquals(emptyList(), result.errors)
+            val data = result.getData<Map<String, Map<String, List<Map<String, String>>>>>()
+            val directives = requireNotNull(data).getValue("__schema").getValue("directives")
+            assertEquals(enabled, directives.any { it["name"] == "defer" })
+            assertEquals(enabled, schema.print().contains("directive @defer("))
+            assertEquals(false, schema.print(includeDirectivesFilter = { it != "defer" }).contains("@defer"))
+        }
+    }
 
     class SimpleQuery {
         fun basic(msg: String) = msg

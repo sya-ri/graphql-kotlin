@@ -1,0 +1,7 @@
+query OverlappingField {
+  interfaceQuery {
+    __typename
+    details { id }
+    ... on FirstInterfaceImplementation @defer { details { value } }
+  }
+}

@@ -31,4 +31,6 @@ open class SpringGraphQLServer(
     requestParser,
     contextFactory,
     requestHandler
-)
+) {
+    internal val usesDefaultRequestHandler = requestHandler.javaClass == GraphQLRequestHandler::class.java
+}

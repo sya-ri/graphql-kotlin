@@ -16,21 +16,49 @@
 
 package com.expediagroup.graphql.server.execution
 
+import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.generator.extensions.toGraphQLContext
 import com.expediagroup.graphql.server.types.GraphQLBatchRequest
 import com.expediagroup.graphql.server.types.GraphQLRequest
+import graphql.GraphQLContext
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 
 @ExperimentalCoroutinesApi
 class GraphQLServerTest {
 
     class MockHttpRequest
+
+    @OptIn(ExperimentalDefer::class)
+    @Test
+    fun `a multipart-only request rejects a batch before executing it`() = runBlocking {
+        val request = MockHttpRequest()
+        val operation = GraphQLRequest("{ hello }")
+        val context = GraphQLContext.getDefault()
+        val parser = mockk<GraphQLRequestParser<MockHttpRequest>>()
+        val factory = mockk<GraphQLContextFactory<MockHttpRequest>>()
+        val handler = mockk<GraphQLRequestHandler>()
+        val results = flowOf(mapOf("data" to emptyMap<String, String>()))
+        coEvery { parser.parseRequest(request) } returnsMany listOf(null, GraphQLBatchRequest(operation), operation)
+        coEvery { factory.generateContext(request) } returns context
+        every { handler.executeIncrementally(operation, context) } returns results
+        val server = GraphQLServer(parser, factory, handler)
+        val accept = listOf("multipart/mixed" to mapOf("deferSpec" to "20220824"))
+        assertNull(server.executeHttp(request, accept))
+        assertSame(IncrementalDelivery.NotAcceptable, server.executeHttp(request, accept))
+        assertIs<IncrementalDelivery.Multipart>(server.executeHttp(request, accept))
+        coVerify(exactly = 3) { parser.parseRequest(request) }
+        coVerify(exactly = 1) { factory.generateContext(request) }
+    }
 
     @Test
     fun `the request handler and parser are called`() {

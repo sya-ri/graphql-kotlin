@@ -19,6 +19,7 @@ directive @deprecated(
   ) on FIELD_DEFINITION | ARGUMENT_DEFINITION | ENUM_VALUE | INPUT_FIELD_DEFINITION
 "Very basic interface"
 interface BasicInterface {
+  details: DetailsObject!
   "Unique identifier of an interface"
   id: Int!
   "Name field"
@@ -63,6 +64,7 @@ type DetailsObject {
 }
 "Example interface implementation where value is an integer"
 type FirstInterfaceImplementation implements BasicInterface {
+  details: DetailsObject!
   "Unique identifier of the first implementation"
   id: Int!
   "Custom field integer value"
@@ -138,6 +140,7 @@ type ScalarWrapper {
 }
 "Example interface implementation where value is a float"
 type SecondInterfaceImplementation implements BasicInterface {
+  details: DetailsObject!
   "Custom field float value"
   floatValue: Float!
   "Unique identifier of the second implementation"

@@ -19,6 +19,7 @@ package com.expediagroup.graphql.plugin.client.generator
 import com.expediagroup.graphql.client.Generated
 import com.expediagroup.graphql.plugin.client.generator.exceptions.MultipleOperationsInFileException
 import com.expediagroup.graphql.plugin.client.generator.exceptions.SchemaUnavailableException
+import com.expediagroup.graphql.plugin.client.generator.extensions.expandDeferredFragments
 import com.expediagroup.graphql.plugin.client.generator.types.generateGraphQLObjectTypeSpec
 import com.expediagroup.graphql.plugin.client.generator.types.generateVariableTypeSpec
 import com.squareup.kotlinpoet.ClassName
@@ -133,7 +134,8 @@ class GraphQLClientGenerator(
             operationFileSpec.addProperty(queryConstProp)
 
             val rootType = findRootType(operationDefinition)
-            val graphQLResponseTypeSpec = generateGraphQLObjectTypeSpec(context, rootType, operationDefinition.selectionSet, "Result")
+            val selectionSet = operationDefinition.selectionSet.expandDeferredFragments(context, rootType)
+            val graphQLResponseTypeSpec = generateGraphQLObjectTypeSpec(context, rootType, selectionSet, "Result")
             val kotlinResultTypeName = ClassName(context.packageName, "${context.operationName}.${graphQLResponseTypeSpec.name}")
 
             val operationTypeSpec = TypeSpec.classBuilder(capitalizedOperationName)

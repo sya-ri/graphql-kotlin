@@ -19,6 +19,7 @@ package com.expediagroup.graphql.server.execution
 import com.expediagroup.graphql.dataloader.KotlinDataLoader
 import com.expediagroup.graphql.dataloader.KotlinDataLoaderRegistryFactory
 import com.expediagroup.graphql.dataloader.instrumentation.syncexhaustion.GraphQLSyncExecutionExhaustedDataLoaderDispatcher
+import com.expediagroup.graphql.generator.ExperimentalDefer
 import com.expediagroup.graphql.generator.SchemaGeneratorConfig
 import com.expediagroup.graphql.generator.TopLevelObject
 import com.expediagroup.graphql.generator.execution.FlowSubscriptionExecutionStrategy
@@ -41,22 +42,25 @@ import graphql.schema.DataFetchingEnvironment
 import graphql.schema.GraphQLSchema
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import org.dataloader.DataLoader
+import org.dataloader.DataLoaderFactory
+import org.junit.jupiter.api.Test
 import java.util.concurrent.CompletableFuture
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.runBlocking
-import org.dataloader.DataLoader
-import org.dataloader.DataLoaderFactory
-import org.junit.jupiter.api.Test
 
 class GraphQLRequestHandlerTest {
 
+    private val subscription = BasicSubscription()
     private val testSchema: GraphQLSchema = toSchema(
         config = SchemaGeneratorConfig(
             supportedPackages = listOf("com.expediagroup.graphql.server.execution"),
@@ -64,7 +68,7 @@ class GraphQLRequestHandlerTest {
         ),
         queries = listOf(TopLevelObject(BasicQuery())),
         mutations = listOf(TopLevelObject(BasicMutation())),
-        subscriptions = listOf(TopLevelObject(BasicSubscription())),
+        subscriptions = listOf(TopLevelObject(subscription)),
     )
     private val testGraphQL: GraphQL = GraphQL.newGraphQL(testSchema).subscriptionExecutionStrategy(FlowSubscriptionExecutionStrategy()).build()
     private val graphQLRequestHandler = GraphQLRequestHandler(testGraphQL)
@@ -329,6 +333,32 @@ class GraphQLRequestHandlerTest {
     }
 
     @Test
+    @OptIn(ExperimentalDefer::class)
+    fun `reject a subscription over incremental HTTP before invoking the resolver`() = runBlocking {
+        val document = """query Hello { hello(name: "Jane") } subscription Users { users(name: "Jane") { name } }"""
+        val request = GraphQLRequest(query = document, operationName = "Users")
+        val result = graphQLRequestHandler.executeIncrementally(request).single()
+        assertEquals(0, subscription.calls)
+        val error = (result["errors"] as List<*>).single() as Map<*, *>
+        assertEquals("Use WebSocket transport for subscriptions", error["message"])
+        assertNull(result["data"])
+
+        val query = graphQLRequestHandler.executeIncrementally(request.copy(operationName = "Hello")).single()
+        assertEquals(mapOf("hello" to "Hello Jane!"), query["data"])
+    }
+
+    @Test
+    @OptIn(ExperimentalDefer::class)
+    fun `defer fields in a mutation result`() = runBlocking {
+        val request = GraphQLRequest("""mutation { addUser(name: "Jane Doe") { id ... @defer { name } } }""")
+        val parts = graphQLRequestHandler.executeIncrementally(request).toList()
+        assertEquals(listOf(true, false), parts.map { it["hasNext"] })
+        val patch = (parts.last()["incremental"] as List<*>).single() as Map<*, *>
+        assertEquals(listOf("addUser"), patch["path"])
+        assertEquals(mapOf("name" to "Jane Doe"), patch["data"])
+    }
+
+    @Test
     fun `execute graphQL subscription`() {
         val response = runBlocking {
             val context = emptyMap<String, Any>().toGraphQLContext()
@@ -338,6 +368,7 @@ class GraphQLRequestHandlerTest {
             graphQLRequestHandler.executeSubscription(request, context).first()
         }
 
+        assertEquals(1, subscription.calls)
         assertNotNull(response.data as? Map<*, *>) { data ->
             assertNotNull(data["users"] as? Map<*, *>) { user ->
                 assertEquals("Jane Doe", user["name"])
@@ -404,7 +435,12 @@ class GraphQLRequestHandlerTest {
     }
 
     class BasicSubscription {
-        fun users(name: String): Flow<User> = flowOf(User(Random.nextInt(), name))
+        internal var calls = 0
+
+        fun users(name: String): Flow<User> {
+            calls++
+            return flowOf(User(Random.nextInt(), name))
+        }
 
         fun withFlowError(): Flow<User> = flow {
             throw Exception("Subscription failure")
