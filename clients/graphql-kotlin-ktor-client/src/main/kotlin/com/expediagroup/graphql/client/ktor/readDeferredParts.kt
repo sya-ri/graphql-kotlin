@@ -85,7 +85,7 @@ private suspend fun SendChannel<JsonObject>.readDeferredParts(input: ByteReadCha
         val body = coroutineScope {
             writer { input.readUntil(separator, channel, MAX_PART_SIZE) }.channel.readRemaining()
         }
-        val more = input.hasNextPart()
+        val more = input.readBoundarySuffix()
         val result = Json.parseToJsonElement(body.readString()).jsonObject
         require(result["hasNext"] == JsonPrimitive(more) || (initial && !more && "hasNext" !in result && "incremental" !in result)) {
             "Inconsistent hasNext and multipart boundary"
@@ -109,7 +109,7 @@ private suspend fun ByteReadChannel.readPartHeaders() {
     require(json) { "Expected an application/json part" }
 }
 
-private suspend fun ByteReadChannel.hasNextPart(): Boolean {
+private suspend fun ByteReadChannel.readBoundarySuffix(): Boolean {
     val line = StringBuilder()
     val terminated = try {
         readLineStrictTo(line, MAX_HEADER_SIZE) >= 0
