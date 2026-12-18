@@ -1,17 +1,27 @@
 query ObjectWithNamedFragmentQuery {
   complexObjectQuery {
     ...complexObjectFields
+    ... on ComplexObject {
+      id
+      details { id }
+      optional
+    }
   }
 }
 
 fragment complexObjectFields on ComplexObject {
   id
-  name
+  ... { name }
   details {
     ...detailObjectFields
   }
 }
 
 fragment detailObjectFields on DetailsObject {
+  id
+  ...detailValue
+}
+
+fragment detailValue on DetailsObject {
   value
 }

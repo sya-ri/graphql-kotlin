@@ -4,12 +4,13 @@ import com.expediagroup.graphql.client.Generated
 import com.expediagroup.graphql.client.types.GraphQLClientRequest
 import com.expediagroup.graphql.generated.aliasnestedquery.ComplexObject
 import com.expediagroup.graphql.generated.aliasnestedquery.ComplexObject2
+import com.expediagroup.graphql.generated.aliasnestedquery.ComplexObject3
 import com.fasterxml.jackson.`annotation`.JsonProperty
 import kotlin.String
 import kotlin.reflect.KClass
 
 public const val ALIAS_NESTED_QUERY: String =
-    "query AliasNestedQuery {\n  first: complexObjectQuery {\n    nameA: name\n  }\n  second: complexObjectQuery {\n    nameB: name\n  }\n}"
+    "query AliasNestedQuery {\n  first: complexObjectQuery {\n    nameA: name\n  }\n  second: complexObjectQuery {\n    ...NamedValue\n  }\n  third: complexObjectQuery {\n    nameB: id\n  }\n}\n\nfragment NamedValue on ComplexObject {\n  nameB: name\n}"
 
 @Generated
 public class AliasNestedQuery : GraphQLClientRequest<AliasNestedQuery.Result> {
@@ -31,5 +32,10 @@ public class AliasNestedQuery : GraphQLClientRequest<AliasNestedQuery.Result> {
      */
     @get:JsonProperty(value = "second")
     public val second: ComplexObject2,
+    /**
+     * Query returning an object that references another object
+     */
+    @get:JsonProperty(value = "third")
+    public val third: ComplexObject3,
   )
 }

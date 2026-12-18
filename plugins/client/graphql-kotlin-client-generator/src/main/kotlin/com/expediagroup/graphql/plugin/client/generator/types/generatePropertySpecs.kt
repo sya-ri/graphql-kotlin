@@ -32,6 +32,7 @@ import com.squareup.kotlinpoet.TypeName
 import graphql.Directives.DeprecatedDirective
 import graphql.Directives.IncludeDirective
 import graphql.Directives.SkipDirective
+import graphql.language.DirectivesContainer
 import graphql.language.Field
 import graphql.language.FieldDefinition
 import graphql.language.NonNullType
@@ -63,10 +64,7 @@ internal fun generatePropertySpecs(
             throw MissingArgumentException(context.operationName, objectName, selectedField.name, missingRequiredArguments)
         }
 
-        val optional = selectedField.directives.any {
-            it.name == SkipDirective.name || it.name == IncludeDirective.name
-        }
-        val kotlinFieldType = generateTypeName(context, fieldDefinition.type, selectedField.selectionSet, optional = optional)
+        val kotlinFieldType = generateTypeName(context, fieldDefinition.type, selectedField.selectionSet, optional = selectedField.isConditional())
         val fieldName = selectedField.alias ?: fieldDefinition.name
 
         val propertySpecBuilder = PropertySpec.builder(fieldName, kotlinFieldType)
@@ -165,3 +163,8 @@ internal fun generateCustomScalarPropertyAnnotations(context: GraphQLClientGener
 
     return result
 }
+
+/**
+ * Both the generated property and the response type cache must account for selections that can be omitted.
+ */
+internal fun DirectivesContainer<*>.isConditional(): Boolean = hasDirective(SkipDirective.name) || hasDirective(IncludeDirective.name)

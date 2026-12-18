@@ -3,6 +3,13 @@ query AliasNestedQuery {
     nameA: name
   }
   second: complexObjectQuery {
-    nameB: name
+    ...NamedValue
   }
+  third: complexObjectQuery {
+    nameB: id
+  }
+}
+
+fragment NamedValue on ComplexObject {
+  nameB: name
 }
